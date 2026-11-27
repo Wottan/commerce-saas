@@ -1,17 +1,26 @@
-# Product requirements
+# Requisitos de Commerce SaaS
 
-## Problem and target audience
+## Problema y usuarios
 
-## Jobs to be done / personas
+El equipo necesita una base técnica reproducible para desarrollar y validar cambios de Commerce SaaS desde un clon limpio. Para este incremento, los usuarios son desarrolladores, QA y revisores del proyecto. La propuesta comercial, sus usuarios y sus flujos se definirán en requisitos posteriores.
 
-## MVP scope
+## Alcance propuesto del bootstrap
 
-## Explicit non-goals
+- Desarrollo local con backend Java 21, Spring Boot y Maven Wrapper, y frontend React, TypeScript estricto y Vite.
+- PostgreSQL local mediante el [Compose existente](../../infra/docker-compose.yml), con migraciones versionadas en Flyway.
+- Comprobación de arranque desde la interfaz hasta el backend, con contrato técnico inicial documentado en OpenAPI durante el diseño.
+- Pruebas automatizadas, verificación en CI y documentación para reproducir el arranque y los controles.
 
-## User stories and acceptance criteria
+Los desarrolladores podrán preparar el entorno y verificar el arranque. QA y revisores podrán repetir las comprobaciones y contrastar sus resultados con la CI.
 
-## Data and privacy constraints
+## Fuera de alcance
 
-## Risks, assumptions and unknowns
+Flujos comerciales, catálogo, pedidos, pagos, autenticación de usuarios, multitenencia, integraciones externas, recursos cloud y despliegues.
 
-## First vertical release
+## Datos y privacidad
+
+Los entornos de validación usarán datos sintéticos y credenciales locales o efímeras. Las credenciales se suministrarán mediante configuración externa y quedarán fuera del repositorio y de los logs. PostgreSQL local se mantendrá ligado a la interfaz de loopback.
+
+## Primera entrega técnica
+
+[US-001 — Bootstrap técnico](../tasks/US-001.md) reúne el alcance aprobado, las dependencias, los criterios de aceptación y la Definition of Done. El plan técnico y el contrato OpenAPI 0.2.0 cuentan con aprobación explícita según el [workflow create-product](../../factory/workflows/create-product.md).
