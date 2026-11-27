@@ -1,0 +1,38 @@
+import { useEffect, useState } from 'react'
+import { checkReadiness, type Readiness } from './readiness'
+
+const statusText = {
+  loading: 'Comprobando disponibilidad…',
+  ready: 'Servicio disponible',
+  unavailable: 'Servicio no disponible',
+}
+
+export function App() {
+  const [attempt, setAttempt] = useState(0)
+  const [status, setStatus] = useState<Readiness | 'loading'>('loading')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void checkReadiness(controller.signal)
+      .catch(() => 'unavailable' as const)
+      .then((result) => {
+        if (!controller.signal.aborted) setStatus(result)
+      })
+    return () => controller.abort()
+  }, [attempt])
+
+  function retry() {
+    setStatus('loading')
+    setAttempt((previous) => previous + 1)
+  }
+
+  return (
+    <main>
+      <h1>Commerce SaaS</h1>
+      <p role="status">{statusText[status]}</p>
+      <button type="button" onClick={retry} disabled={status === 'loading'}>
+        Volver a comprobar
+      </button>
+    </main>
+  )
+}

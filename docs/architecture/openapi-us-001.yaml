@@ -1,0 +1,77 @@
+openapi: 3.0.3
+info:
+  title: Commerce SaaS Bootstrap API
+  version: 0.2.0
+  description: Contrato técnico propuesto para US-001.
+paths:
+  /api/health/live:
+    get:
+      operationId: getBootstrapLiveness
+      summary: Comprueba que el proceso HTTP responde, independientemente de PostgreSQL
+      responses:
+        '200':
+          description: El proceso responde. Si el proceso deja de responder, no hay respuesta HTTP de esta operación.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthUp'
+              example:
+                status: UP
+  /api/health:
+    get:
+      operationId: getBootstrapHealth
+      summary: Comprueba que el backend está listo para operar con PostgreSQL
+      responses:
+        '200':
+          description: Backend iniciado y PostgreSQL disponible.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthUp'
+              example:
+                status: UP
+        '503':
+          description: Backend iniciado y comprobación de PostgreSQL fallida o vencida.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthDown'
+              example:
+                status: DOWN
+components:
+  headers:
+    NoStore:
+      schema:
+        type: string
+        enum:
+          - no-store
+  schemas:
+    HealthUp:
+      type: object
+      required:
+        - status
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+            - UP
+    HealthDown:
+      type: object
+      required:
+        - status
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+            - DOWN
