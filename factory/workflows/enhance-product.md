@@ -1,12 +1,8 @@
-# Workflow: enhance-product
+# Workflow for enhancing a product
 
-Trigger: user asks to enhance a pre-existing product.
-
-1. Explore the repo without editing: stack, build/test commands, interfaces, configuration, current functionality.
-2. Product analyst translates request into acceptance criteria; architect identifies impact/risk.
-3. Propose minimal implementation plan, regression strategy and migration risks; seek approval for major changes.
-4. Create short-lived branch; implement smallest correct vertical change.
-5. Run tests in affected modules first, then integration/E2E as needed.
-6. Reviewer and security agents audit diff (read-only).
-7. Fix validated issues, report test evidence and residual risks.
-8. Never deploy or delete persistent data automatically.
+1. Read product documentation, inspect the baseline and open a checkpoint from factory/templates/story/checkpoint.md.
+2. Confirm acceptance criteria. For new or expanded MVP scope, STOP for MVP approval.
+3. Review architecture and migration impact. If the technical plan changes, STOP for technical-plan approval before implementation.
+4. Implement the smallest correct vertical slice. Assign ownership according to the orchestration policy.
+5. Apply impact-based gates and record QA, security and review as applicable. Update checkpoints at each stage and before expensive checks.
+6. Reconcile the final diff and evidence. Resolve blockers and obtain explicit human approval before committing, publishing, merging or deploying.
