@@ -3,19 +3,17 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { isolatedDatabaseEnv, provisionDatabase } from './test-database.mjs';
 
 const cwd = fileURLToPath(new URL('../', import.meta.url));
 const project = 'sf-commerce-saas-test-' + randomBytes(6).toString('hex');
 const env = {
   ...process.env,
   COMPOSE_PROJECT_NAME: project,
-  POSTGRES_PASSWORD: randomBytes(24).toString('hex'),
-  SPRING_DATASOURCE_URL: 'jdbc:postgresql://127.0.0.1:15432/appdb',
-  SPRING_DATASOURCE_USERNAME: 'appuser',
+  ...isolatedDatabaseEnv(),
   SERVER_PORT: '8080',
   API_PROXY_TARGET: 'http://127.0.0.1:8080',
 };
-env.SPRING_DATASOURCE_PASSWORD = env.POSTGRES_PASSWORD;
 const composeArgs = ['compose', '-f', 'infra/docker-compose.yml', '-p', project];
 const options = { cwd, env };
 let backend;
@@ -94,6 +92,7 @@ try {
   console.log(`Isolated Compose project: ${project}`);
   startedCompose = true;
   run('docker', [...composeArgs, 'up', '-d', '--wait', '--wait-timeout', '90', 'postgres']);
+  provisionDatabase(composeArgs, cwd, env);
   const backendArgs = ['-jar', 'backend/target/commerce-saas.jar'];
   const readiness = 'http://127.0.0.1:8080/api/health';
   backend = start('java', backendArgs);

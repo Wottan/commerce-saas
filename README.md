@@ -19,12 +19,15 @@ Ejecutar desde la raíz. Crear `infra/.env` a partir de `infra/.env.example` y r
 docker compose --env-file infra/.env -f infra/docker-compose.yml up -d --wait postgres
 ```
 
-En una terminal PowerShell, desde la raíz, cargar la contraseña y preparar el backend.
+Antes de la primera ejecución o de actualizar una base de US-002, configurá tres contraseñas distintas en las variables de entorno `COMMERCE_APP_PASSWORD`, `COMMERCE_MIGRATOR_PASSWORD` y `COMMERCE_OPERATOR_PASSWORD`. Usá un gestor de secretos local o valores efímeros y mantenelos fuera del historial. Ejecutá el aprovisionamiento con el administrador del PostgreSQL local. En desarrollo, este paso transfiere los objetos existentes de US-002 al migrador antes de ejecutar V4/V5.
+
+En una terminal PowerShell, desde la raíz.
 
 ```powershell
-$env:SPRING_DATASOURCE_PASSWORD = (Get-Content infra/.env -Raw).Trim() -replace '^POSTGRES_PASSWORD=', ''
-$env:SPRING_DATASOURCE_URL = 'jdbc:postgresql://127.0.0.1:15432/appdb'
-$env:SPRING_DATASOURCE_USERNAME = 'appuser'
+Get-Content -Raw infra/provision-db-roles.sql | docker compose --env-file infra/.env -f infra/docker-compose.yml exec -T -e COMMERCE_APP_PASSWORD -e COMMERCE_MIGRATOR_PASSWORD -e COMMERCE_OPERATOR_PASSWORD postgres psql -X -v ON_ERROR_STOP=1 -U appuser -d appdb -f -
+if ($LASTEXITCODE -ne 0) { throw 'Falló el aprovisionamiento de PostgreSQL' }
+$env:SPRING_DATASOURCE_PASSWORD = $env:COMMERCE_APP_PASSWORD
+$env:SPRING_FLYWAY_PASSWORD = $env:COMMERCE_MIGRATOR_PASSWORD
 Set-Location backend
 .\mvnw.cmd -B -DskipTests package
 java -jar target/commerce-saas.jar
@@ -33,10 +36,10 @@ java -jar target/commerce-saas.jar
 En Bash, desde la raíz.
 
 ```bash
-SPRING_DATASOURCE_PASSWORD=$(sed -n 's/^POSTGRES_PASSWORD=//p' infra/.env)
-export SPRING_DATASOURCE_PASSWORD
-export SPRING_DATASOURCE_URL=jdbc:postgresql://127.0.0.1:15432/appdb
-export SPRING_DATASOURCE_USERNAME=appuser
+docker compose --env-file infra/.env -f infra/docker-compose.yml exec -T -e COMMERCE_APP_PASSWORD -e COMMERCE_MIGRATOR_PASSWORD -e COMMERCE_OPERATOR_PASSWORD postgres psql -X -v ON_ERROR_STOP=1 -U appuser -d appdb -f - < infra/provision-db-roles.sql
+# Continuar solo si psql terminó correctamente.
+export SPRING_DATASOURCE_PASSWORD="$COMMERCE_APP_PASSWORD"
+export SPRING_FLYWAY_PASSWORD="$COMMERCE_MIGRATOR_PASSWORD"
 cd backend
 bash ./mvnw -B -DskipTests package
 java -jar target/commerce-saas.jar
@@ -72,7 +75,7 @@ Si una interrupción abrupta deja un contenedor de prueba activo, usar exclusiva
 El modo de US-001 queda disponible para verificar el arranque y los endpoints públicos de salud. Para probar autenticación usá el perfil `auth` del Compose existente mediante el verificador de US-002. Requiere OpenSSL y `keytool` del JDK. En Windows el script busca OpenSSL en Git for Windows. Si está instalado en otro lugar, indicá su ruta en `OPENSSL_BIN`. Los puertos anteriores y el 18443 deben estar libres.
 
 1. Empaquetá el backend mediante Maven Wrapper y ejecutá `npm ci` en `frontend`.
-2. Desde la raíz ejecutá `node infra/verify-auth.mjs --local`. El script crea un proyecto aislado, dos cuentas sintéticas de Keycloak, un certificado y secretos efímeros. Usa los hosts `https://127.0.0.1:5173` para la aplicación y `https://localhost:18443` para el proveedor.
+2. Desde la raíz ejecutá `node infra/verify-auth.mjs --local`. El script crea un proyecto aislado, cuentas sintéticas de Keycloak, un certificado y secretos efímeros. Usa los hosts `https://127.0.0.1:5173` para la aplicación y `https://localhost:18443` para el proveedor.
 3. Confiá el certificado indicado solo en un perfil de navegador de pruebas y abrí la aplicación. El script indica la ubicación del fixture temporal con la credencial sintética. Arrancar otro entorno requiere cerrar el anterior con Ctrl+C. El verificador limpia sus procesos, contenedores y archivos efímeros, y conserva el volumen de PostgreSQL.
 4. Para la prueba automatizada, instalá Chromium con `npm exec -- playwright install chromium` en `frontend` y ejecutá `node infra/verify-auth.mjs` desde la raíz. Playwright usa el certificado efímero de esa ejecución. El workflow ejecuta tanto el verificador bootstrap como el de autenticación y conserva sus reportes.
 
@@ -87,3 +90,13 @@ SELECT commerce.provision_global_user(:'issuer', :'subject');
 Para suspender, suministrá el UUID global como variable `user_id` de `psql` y ejecutá `SELECT commerce.suspend_global_user(:'user_id'::uuid);`. Repetir el alta conserva el UUID y el estado previo, incluida una suspensión. La auditoría registra el rol de base de datos del operador. Separá en producción las funciones de operación, migración y acceso de la aplicación.
 
 Ver [US-002](docs/tasks/US-002.md) y su [contrato HTTP](docs/architecture/openapi-us-002.yaml).
+
+## Multiempresa y sucursales
+
+Una vez aplicado Flyway, conectate como `commerce_operator` y pasá el nombre de empresa y el UUID global verificado como variables `tenant_name` y `admin_id` de `psql`.
+
+```sql
+SELECT commerce.provision_tenant(:'tenant_name', :'admin_id'::uuid);
+```
+
+La operación confirma la empresa, su primer administrador y la auditoría en la misma transacción. Iniciá sesión con ese usuario para seleccionar la empresa y gestionar sucursales y membresías. La aplicación usa `commerce_app` y Flyway usa `commerce_migrator`. El operador conserva una credencial distinta. Ver [US-003](docs/tasks/US-003.md) y el [contrato HTTP](docs/architecture/openapi-us-003.yaml).

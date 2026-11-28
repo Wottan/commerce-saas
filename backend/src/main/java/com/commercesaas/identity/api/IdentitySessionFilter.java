@@ -59,7 +59,9 @@ final class IdentitySessionFilter extends OncePerRequestFilter {
             response.setStatus(405);
             return;
         }
-        if (request.getMethod().equals("POST") && path.equals("/api/auth/logout") && !active) {
+        boolean tenantMutation = (path.equals("/api/tenants") || path.startsWith("/api/tenants/"))
+                && isMutating(request.getMethod());
+        if (!active && (tenantMutation || (request.getMethod().equals("POST") && path.equals("/api/auth/logout")))) {
             AuthResponses.error(response, 401, "SESSION_REQUIRED");
             return;
         }

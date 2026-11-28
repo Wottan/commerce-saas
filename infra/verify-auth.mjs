@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { isolatedDatabaseEnv, provisionDatabase } from './test-database.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const frontend = join(root, 'frontend');
@@ -19,13 +20,12 @@ const trustStore = join(fixture, 'trust.p12');
 const issuer = 'https://localhost:18443/realms/commerce';
 const origin = 'https://127.0.0.1:5173';
 const userSubject = '7d745884-f100-4ca1-8bfc-afc3fa9a0fcb';
+const tenantUserSubject = '7d745884-f100-4ca1-8bfc-afc3fa9a0fcc';
 const env = {
   ...process.env,
   COMPOSE_PROJECT_NAME: project,
   AUTH_FIXTURE_DIR: fixture,
-  POSTGRES_PASSWORD: randomBytes(24).toString('hex'),
-  SPRING_DATASOURCE_URL: 'jdbc:postgresql://127.0.0.1:15432/appdb',
-  SPRING_DATASOURCE_USERNAME: 'appuser',
+  ...isolatedDatabaseEnv(),
   SERVER_PORT: '8080',
   API_PROXY_TARGET: 'http://127.0.0.1:8080',
   OIDC_ISSUER_URI: issuer,
@@ -39,9 +39,10 @@ const env = {
   AUTH_E2E_PASSWORD: randomBytes(16).toString('hex'),
   AUTH_E2E_UNKNOWN_USERNAME: 'commerce-unprovisioned',
   AUTH_E2E_UNKNOWN_PASSWORD: randomBytes(16).toString('hex'),
+  TENANT_E2E_USERNAME: 'commerce-tenant-test',
+  TENANT_E2E_PASSWORD: randomBytes(16).toString('hex'),
   NODE_EXTRA_CA_CERTS: cert,
 };
-env.SPRING_DATASOURCE_PASSWORD = env.POSTGRES_PASSWORD;
 
 const composeArgs = ['compose', '-f', 'infra/docker-compose.yml', '-p', project, '--profile', 'auth'];
 const children = [];
@@ -140,9 +141,50 @@ function prepareFixture() {
       fixtureUser(env.AUTH_E2E_USERNAME, env.AUTH_E2E_PASSWORD, userSubject),
       fixtureUser(env.AUTH_E2E_UNKNOWN_USERNAME, env.AUTH_E2E_UNKNOWN_PASSWORD,
         '7d745884-f100-4ca1-8bfc-afc3fa9a0fdc'),
+      fixtureUser(env.TENANT_E2E_USERNAME, env.TENANT_E2E_PASSWORD, tenantUserSubject),
     ],
   }), { mode: 0o644 });
   return certBytes;
+}
+
+function seedTenants() {
+  function sql(user, password, input) {
+    const result = spawnSync('docker', [...composeArgs, 'exec', '-T', '-e', 'PGPASSWORD', 'postgres',
+      'psql', '-XqAt', '-v', 'ON_ERROR_STOP=1', '-h', '127.0.0.1', '-U', user, '-d', 'appdb',
+      '-v', `issuer=${issuer}`, '-v', `subject=${userSubject}`, '-v', `tenant_subject=${tenantUserSubject}`], {
+      cwd: root, env: { ...env, PGPASSWORD: password }, encoding: 'utf8', input,
+      stdio: ['pipe', 'pipe', 'inherit'],
+    });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error('Tenant test fixture failed');
+    return result.stdout.trim().split(/\r?\n/);
+  }
+  const [actor, tenantA, other, tenantB, tenantC] = sql('commerce_operator', env.COMMERCE_OPERATOR_PASSWORD, `
+SELECT commerce.provision_global_user(:'issuer', :'subject') AS actor \\gset
+SELECT :'actor';
+SELECT commerce.provision_tenant('Empresa Norte', :'actor'::uuid);
+SELECT commerce.provision_global_user(:'issuer', :'tenant_subject') AS other \\gset
+SELECT :'other';
+SELECT commerce.provision_tenant('Empresa Sur', :'other'::uuid);
+SELECT commerce.provision_tenant('Empresa Reservada', :'other'::uuid);
+`);
+  if (![actor, tenantA, other, tenantB, tenantC].every((id) => /^[a-f0-9-]{36}$/.test(id))) {
+    throw new Error('Unexpected tenant fixture identifiers');
+  }
+  const storeB = sql('commerce_app', env.COMMERCE_APP_PASSWORD, `
+BEGIN;
+SELECT set_config('commerce.actor_id', '${other}', true);
+SELECT set_config('commerce.tenant_id', '${tenantB}', true);
+SELECT commerce.assign_membership('${tenantB}', '${actor}', 'MEMBER');
+INSERT INTO commerce.store(tenant_id, id, code, name)
+VALUES ('${tenantB}', gen_random_uuid(), 'SUR', 'Sucursal Sur') RETURNING id;
+COMMIT;
+`).filter(Boolean).at(-1);
+  if (!storeB || !/^[a-f0-9-]{36}$/.test(storeB)) throw new Error('Unexpected store fixture identifier');
+  Object.assign(env, {
+    TENANT_E2E_A: tenantA, TENANT_E2E_B: tenantB, TENANT_E2E_C: tenantC,
+    TENANT_E2E_OTHER: other, TENANT_E2E_STORE_B: storeB,
+  });
 }
 
 try {
@@ -153,6 +195,7 @@ try {
   console.log(`Isolated OIDC Compose project: ${project}`);
   composeStarted = true;
   run('docker', [...composeArgs, 'up', '-d', '--wait', '--wait-timeout', '120']);
+  provisionDatabase(composeArgs, root, env);
   await waitFor(`${issuer}/.well-known/openid-configuration`, async (url) => await status(url, ca) === 200);
   const backend = start('java', [
     `-Djavax.net.ssl.trustStore=${trustStore}`,
@@ -162,9 +205,7 @@ try {
   await waitFor('http://127.0.0.1:8080/api/health', async (url) => (await fetch(url, {
     signal: AbortSignal.timeout(1500),
   })).ok, backend);
-  run('docker', [...composeArgs, 'exec', '-T', 'postgres', 'psql', '-XAt', '-v', 'ON_ERROR_STOP=1',
-    '-U', 'appuser', '-d', 'appdb', '-v', `issuer=${issuer}`, '-v', `subject=${userSubject}`],
-  { input: "SELECT commerce.provision_global_user(:'issuer', :'subject');\n", stdio: ['pipe', 'inherit', 'inherit'] });
+  seedTenants();
   const vite = start(process.execPath, ['node_modules/vite/bin/vite.js', '--strictPort'], frontend);
   await waitFor(origin, async (url) => await status(url, ca) === 200, vite);
   if (local) {
@@ -172,7 +213,9 @@ try {
     console.log(`Synthetic username: ${env.AUTH_E2E_USERNAME}. See the ephemeral realm fixture in ${fixture} for its password.`);
     await delay(2 ** 31 - 1, undefined, { signal: interrupted.signal });
   } else {
-    const browser = start(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', 'auth.spec.ts'], frontend);
+    const browser = start(process.execPath, [
+      'node_modules/@playwright/test/cli.js', 'test', 'auth.spec.ts', 'tenancy.spec.ts',
+    ], frontend);
     const code = await new Promise((resolve, reject) => {
       browser.once('error', reject);
       browser.once('exit', resolve);

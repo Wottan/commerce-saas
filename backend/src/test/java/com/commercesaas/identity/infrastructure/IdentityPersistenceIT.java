@@ -7,13 +7,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import com.github.dockerjava.api.model.ExposedPort;
+import com.commercesaas.testing.DatabaseRoles;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -30,26 +30,30 @@ class IdentityPersistenceIT {
     private static final String ISSUER = "https://id.example.test/realms/commerce";
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
+    private static final PostgreSQLContainer<?> POSTGRES = DatabaseRoles.configure(new PostgreSQLContainer<>(
             DockerImageName.parse(System.getProperty("postgres.test.image", "postgres:16-alpine"))
                     .asCompatibleSubstituteFor("postgres"))
             .withPassword(UUID.randomUUID().toString())
             .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
                     new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", 0), ExposedPort.tcp(5432))
-            ));
+            )));
 
     private static JdbcTemplate jdbc;
+    private static JdbcTemplate audit;
     private static JdbcGlobalIdentities identities;
 
     @BeforeAll
-    static void migrate() {
-        var datasource = new DriverManagerDataSource(
-                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
-        Flyway.configure().dataSource(datasource).defaultSchema("public").schemas("public")
+    static void migrate() throws Exception {
+        DatabaseRoles.provision(POSTGRES);
+        var migration = DatabaseRoles.datasource(POSTGRES, DatabaseRoles.MIGRATOR, DatabaseRoles.MIGRATOR_PASSWORD);
+        Flyway.configure().dataSource(migration).defaultSchema("public").schemas("public")
                 .createSchemas(false).load().migrate();
-        jdbc = new JdbcTemplate(datasource);
+        jdbc = new JdbcTemplate(DatabaseRoles.datasource(POSTGRES, DatabaseRoles.OPERATOR,
+                DatabaseRoles.OPERATOR_PASSWORD));
         jdbc.setQueryTimeout(10);
-        identities = new JdbcGlobalIdentities(jdbc);
+        audit = new JdbcTemplate(DatabaseRoles.datasource(POSTGRES, POSTGRES.getUsername(), POSTGRES.getPassword()));
+        identities = new JdbcGlobalIdentities(new JdbcTemplate(DatabaseRoles.datasource(POSTGRES,
+                DatabaseRoles.RUNTIME, DatabaseRoles.RUNTIME_PASSWORD)));
     }
 
     @Test
@@ -81,7 +85,7 @@ class IdentityPersistenceIT {
             UUID id = first.get(15, TimeUnit.SECONDS);
             assertEquals(id, second.get(15, TimeUnit.SECONDS));
             assertEquals(Optional.of(id), identities.findActive(ISSUER, "concurrent"));
-            assertEquals(1L, jdbc.queryForObject("""
+            assertEquals(1L, audit.queryForObject("""
                     SELECT count(*) FROM commerce.identity_audit WHERE user_id = ? AND action = 'PROVISIONED'
                     """, Long.class, id));
         }
@@ -100,10 +104,10 @@ class IdentityPersistenceIT {
         assertFalse(identities.isActive(userId));
         assertEquals(Boolean.FALSE, jdbc.queryForObject(
                 "SELECT commerce.suspend_global_user(?)", Boolean.class, userId));
-        assertEquals(1L, jdbc.queryForObject("""
+        assertEquals(1L, audit.queryForObject("""
                 SELECT count(*) FROM commerce.identity_audit
-                WHERE user_id = ? AND action = 'SUSPENDED' AND operator_name = SESSION_USER
-                """, Long.class, userId));
+                WHERE user_id = ? AND action = 'SUSPENDED' AND operator_name = ?
+                """, Long.class, userId, DatabaseRoles.OPERATOR));
     }
 
     private UUID provision(String issuer, String subject) {
