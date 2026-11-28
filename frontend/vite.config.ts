@@ -1,4 +1,5 @@
-import { loadEnv } from 'vite'
+import { readFileSync } from 'node:fs'
+import { createLogger, loadEnv } from 'vite'
 import { defineConfig } from 'vitest/config'
 
 export default defineConfig(({ command, mode }) => {
@@ -6,13 +7,29 @@ export default defineConfig(({ command, mode }) => {
   if (command === 'serve' && !process.env.VITEST && !target) {
     throw new Error('Definí API_PROXY_TARGET con la URL del backend.')
   }
+  const cert = process.env.APP_TLS_CERT
+  const key = process.env.APP_TLS_KEY
+  if (Boolean(cert) !== Boolean(key)) {
+    throw new Error('Definí APP_TLS_CERT y APP_TLS_KEY juntos.')
+  }
+  const logger = createLogger()
+  const logError = logger.error
+  logger.error = (message, options) => {
+    if (message.includes('/login/oauth2/code/commerce')) {
+      logError('Error del proxy en el retorno OIDC.')
+      return
+    }
+    logError(message, options)
+  }
 
   return {
+    customLogger: logger,
     server: {
       host: '127.0.0.1',
       port: 5173,
       strictPort: true,
-      proxy: target ? { '/api': { target } } : undefined,
+      https: cert && key ? { cert: readFileSync(cert), key: readFileSync(key) } : undefined,
+      proxy: target ? { '/api': { target }, '/auth': { target }, '/login': { target } } : undefined,
     },
     test: {
       environment: 'jsdom',

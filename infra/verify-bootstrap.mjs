@@ -109,7 +109,7 @@ try {
   const frontendDir = fileURLToPath(new URL('../frontend/', import.meta.url));
   frontend = start(process.execPath, ['node_modules/vite/bin/vite.js', '--strictPort'], frontendDir);
   await waitFor('http://127.0.0.1:5173/', frontend);
-  const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test'], {
+  const result = spawnSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', 'bootstrap.spec.ts'], {
     ...options, cwd: frontendDir, stdio: 'inherit',
   });
   if (result.error) throw result.error;

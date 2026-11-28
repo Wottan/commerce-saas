@@ -13,7 +13,7 @@ El equipo necesita una base técnica reproducible para desarrollar y validar cam
 
 Los desarrolladores podrán preparar el entorno y verificar el arranque. QA y revisores podrán repetir las comprobaciones y contrastar sus resultados con la CI.
 
-## Fuera de alcance
+## Fuera del alcance de US-001
 
 Flujos comerciales, catálogo, pedidos, pagos, autenticación de usuarios, multitenencia, integraciones externas, recursos cloud y despliegues.
 
@@ -24,3 +24,9 @@ Los entornos de validación usarán datos sintéticos y credenciales locales o e
 ## Primera entrega técnica
 
 [US-001 — Bootstrap técnico](../tasks/US-001.md) reúne el alcance aprobado, las dependencias, los criterios de aceptación y la Definition of Done. El plan técnico y el contrato OpenAPI 0.2.0 cuentan con aprobación explícita según el [workflow create-product](../../factory/workflows/create-product.md).
+
+## Próxima entrega técnica
+
+Commerce SaaS es una plataforma B2B multiempresa. [US-002 — Autenticación e identidad](../tasks/US-002.md) propone que las personas puedan iniciar y cerrar sesión y que la plataforma reconozca su identidad global. US-003 definirá empresas, sucursales y membresías. Cualquier permiso sobre una empresa deberá evaluarse en el contexto de esa empresa en el backend.
+
+El alcance, los criterios, el diseño, el contrato HTTP y los ADR de US-002 cuentan con aprobación humana para la implementación.
