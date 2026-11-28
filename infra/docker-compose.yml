@@ -15,6 +15,36 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  keycloak:
+    profiles: ["auth"]
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    command: ["start-dev", "--import-realm"]
+    environment:
+      KC_HOSTNAME: https://localhost:18443
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_CERTIFICATE_FILE: /opt/keycloak/conf/commerce-cert.pem
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /opt/keycloak/conf/commerce-key.pem
+    ports:
+      - "127.0.0.1:18443:8443"
+    volumes:
+      - type: bind
+        source: ${AUTH_FIXTURE_DIR:-./.secrets}/realm
+        target: /opt/keycloak/data/import
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${AUTH_FIXTURE_DIR:-./.secrets}/cert.pem
+        target: /opt/keycloak/conf/commerce-cert.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${AUTH_FIXTURE_DIR:-./.secrets}/key.pem
+        target: /opt/keycloak/conf/commerce-key.pem
+        read_only: true
+        bind:
+          create_host_path: false
 volumes:
   postgres_data:
 

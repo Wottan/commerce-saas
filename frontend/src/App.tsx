@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { checkReadiness, type Readiness } from './readiness'
+import { Authentication } from './Authentication'
 
 const statusText = {
   loading: 'Comprobando disponibilidad…',
@@ -29,6 +30,7 @@ export function App() {
   return (
     <main>
       <h1>Commerce SaaS</h1>
+      <Authentication />
       <p role="status">{statusText[status]}</p>
       <button type="button" onClick={retry} disabled={status === 'loading'}>
         Volver a comprobar

@@ -7,9 +7,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('muestra el estado de carga y luego la disponibilidad', async () => {
-  const fetch = vi.fn().mockResolvedValue(Response.json({ status: 'UP' }))
+function mockHealth(health: () => Promise<Response>) {
+  const fetch = vi.fn((url: string) => url === '/api/health'
+    ? health()
+    : Promise.resolve(new Response(null, { status: 401 })))
   vi.stubGlobal('fetch', fetch)
+  return fetch
+}
+
+test('muestra el estado de carga y luego la disponibilidad', async () => {
+  const fetch = mockHealth(async () => Response.json({ status: 'UP' }))
 
   render(<App />)
 
@@ -19,7 +26,7 @@ test('muestra el estado de carga y luego la disponibilidad', async () => {
 })
 
 test('muestra indisponibilidad cuando PostgreSQL falla y permite volver a comprobar', async () => {
-  vi.stubGlobal('fetch', vi.fn()
+  mockHealth(vi.fn()
     .mockResolvedValueOnce(Response.json({ status: 'DOWN' }, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ status: 'UP' })))
 
@@ -31,7 +38,7 @@ test('muestra indisponibilidad cuando PostgreSQL falla y permite volver a compro
 })
 
 test('muestra indisponibilidad cuando el backend no responde', async () => {
-  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Network error')))
+  mockHealth(vi.fn().mockRejectedValue(new TypeError('Network error')))
 
   render(<App />)
 

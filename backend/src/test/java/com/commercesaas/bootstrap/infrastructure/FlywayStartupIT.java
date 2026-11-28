@@ -16,6 +16,9 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.session.Session;
+import org.springframework.session.SessionRepository;
+import org.springframework.session.jdbc.JdbcIndexedSessionRepository;
 import org.testcontainers.DockerClientFactory;
 import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.junit.jupiter.Container;
@@ -25,6 +28,7 @@ import org.testcontainers.utility.DockerImageName;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Testcontainers
@@ -47,8 +51,21 @@ class FlywayStartupIT {
         }
         try (ConfigurableApplicationContext context = startApplication()) {
             assertEquals(first, migrationRecord(context.getBean(JdbcTemplate.class)));
+            verifiesJdbcIdleExpiry(context.getBean(JdbcIndexedSessionRepository.class));
             verifiesDatabaseRecovery(context);
         }
+    }
+
+    private <S extends Session> void verifiesJdbcIdleExpiry(SessionRepository<S> repository) {
+        S session = repository.createSession();
+        assertEquals(Duration.ofMinutes(30), session.getMaxInactiveInterval());
+        repository.save(session);
+        assertNotNull(repository.findById(session.getId()));
+
+        session = repository.findById(session.getId());
+        session.setLastAccessedTime(Instant.now().minus(Duration.ofMinutes(31)));
+        repository.save(session);
+        assertNull(repository.findById(session.getId()));
     }
 
     private void verifiesDatabaseRecovery(ConfigurableApplicationContext context) throws Exception {
@@ -61,6 +78,9 @@ class FlywayStartupIT {
             try {
                 assertHealth(http, port, "/api/health/live", 200, "UP");
                 assertHealth(http, port, "/api/health", 503, "DOWN");
+                var auth = request(http, port, "/api/auth/session");
+                assertEquals(503, auth.statusCode());
+                assertEquals("{\"code\":\"AUTH_UNAVAILABLE\"}", auth.body());
             } finally {
                 docker.unpauseContainerCmd(POSTGRES.getContainerId()).exec();
             }
@@ -85,6 +105,7 @@ class FlywayStartupIT {
 
     private HttpResponse<String> request(HttpClient http, int port, String path) throws Exception {
         return http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .header("Cookie", "__Host-commerce_session=c3ludGhldGlj")
                 .timeout(Duration.ofSeconds(10))
                 .build(), HttpResponse.BodyHandlers.ofString());
     }
@@ -112,7 +133,7 @@ class FlywayStartupIT {
         return jdbc.query("""
                 SELECT version, success, checksum, installed_rank, installed_on
                 FROM public.flyway_schema_history
-                ORDER BY installed_rank
+                WHERE version = '1'
                 """, rows -> {
             assertTrue(rows.next(), "Flyway must record V1");
             assertEquals("1", rows.getString("version"));
@@ -121,7 +142,7 @@ class FlywayStartupIT {
             assertNotNull(checksum);
             MigrationRecord record = new MigrationRecord(checksum, rows.getInt("installed_rank"),
                     rows.getTimestamp("installed_on").toInstant());
-            assertFalse(rows.next(), "V1 must be the only recorded migration");
+            assertFalse(rows.next(), "V1 must be recorded exactly once");
             return record;
         });
     }

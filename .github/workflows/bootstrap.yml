@@ -29,7 +29,7 @@ jobs:
       - name: CA-01 - Maven build, JUnit and Testcontainers
         working-directory: backend
         run: |
-          image="$(docker compose --env-file ../infra/.env.example -f ../infra/docker-compose.yml config --images)"
+          image="$(docker compose --env-file ../infra/.env.example -f ../infra/docker-compose.yml config --images postgres)"
           bash ./mvnw -B verify "-Dpostgres.test.image=$image"
       - name: CA-02 - Frontend install, build and Vitest
         working-directory: frontend
@@ -42,13 +42,16 @@ jobs:
         run: npm exec -- playwright install --with-deps chromium
       - name: CA-03 and CA-04 - Flyway restarts and real browser
         run: node infra/verify-bootstrap.mjs
+      - name: US-002 - OIDC against Keycloak and the real application
+        run: node infra/verify-auth.mjs
       - name: Upload test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: bootstrap-test-reports
           path: |
-            backend/target/surefire-reports/
-            backend/target/failsafe-reports/
-            frontend/playwright-report/
-            frontend/test-results/
+            backend/target/surefire-reports/TEST-*.xml
+            backend/target/failsafe-reports/TEST-*.xml
+            frontend/test-results/vitest.xml
+            frontend/test-results/playwright.xml
+            frontend/test-results/e2e-auth.xml

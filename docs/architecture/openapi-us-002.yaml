@@ -1,0 +1,193 @@
+openapi: 3.0.3
+info:
+  title: Commerce SaaS Autenticación y sesión
+  version: 0.1.0
+  description: Contrato propuesto de US-002. Los endpoints públicos de salud conservan su contrato US-001.
+servers:
+  - url: /
+paths:
+  /auth/login:
+    get:
+      operationId: startLogin
+      summary: Inicia OIDC mediante navegación del navegador
+      security: []
+      responses:
+        '302':
+          description: Redirección al proveedor configurado. Para una sesión activa, redirección a la aplicación conservando esa sesión.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              $ref: '#/components/headers/SessionCookie'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /login/oauth2/code/commerce:
+    get:
+      operationId: finishLogin
+      summary: Procesa el retorno del proveedor OIDC
+      description: El retorno exitoso requiere código y estado. El navegador recibe una redirección fija a la aplicación en caso de éxito o fallo. La UI nunca llama a este endpoint directamente.
+      security: []
+      parameters:
+        - in: query
+          name: code
+          schema:
+            type: string
+        - in: query
+          name: state
+          schema:
+            type: string
+        - in: query
+          name: error
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirección fija a la aplicación con sesión válida o indicación genérica de fallo. Un retorno inválido o repetido no crea una sesión. Una sesión activa previa se conserva sin canjear otro código.
+          headers:
+            Location:
+              $ref: '#/components/headers/Location'
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              $ref: '#/components/headers/SessionCookie'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/auth/session:
+    get:
+      operationId: getCurrentSession
+      summary: Recupera la identidad global de la sesión
+      security:
+        - browserSession: []
+      responses:
+        '200':
+          description: Sesión válida y usuario global activo. La respuesta contiene identidad global y datos de sesión.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Session'
+        '401':
+          $ref: '#/components/responses/InvalidSession'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/auth/logout:
+    post:
+      operationId: logoutCurrentSession
+      summary: Invalida la sesión actual de Commerce SaaS
+      security:
+        - browserSession: []
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          description: Valor recibido de la sesión autenticada actual.
+          schema:
+            type: string
+            minLength: 1
+        - in: header
+          name: Origin
+          required: true
+          description: Origen exacto de la aplicación, enviado por el navegador.
+          schema:
+            type: string
+            format: uri
+      responses:
+        '204':
+          description: Sesión invalidada en el servidor. La respuesta elimina la cookie.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Set-Cookie:
+              $ref: '#/components/headers/SessionCookie'
+        '401':
+          $ref: '#/components/responses/InvalidSession'
+        '403':
+          $ref: '#/components/responses/InvalidCsrf'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    browserSession:
+      type: apiKey
+      in: cookie
+      name: __Host-commerce_session
+      description: Identificador opaco de sesión de navegador. HttpOnly, Secure, SameSite=Lax, Path=/ y sin Domain.
+  headers:
+    NoStore:
+      required: true
+      schema:
+        type: string
+        enum: [no-store]
+    Location:
+      required: true
+      schema:
+        type: string
+        format: uri-reference
+    SessionCookie:
+      description: Fija, rota o expira la cookie de sesión, según la operación. Ejemplos y valores deben omitir identificadores reales.
+      schema:
+        type: string
+  responses:
+    InvalidSession:
+      description: Sesión ausente, inválida, vencida o revocada, o usuario suspendido. En logout se devuelve antes de evaluar CSRF.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: SESSION_REQUIRED
+    InvalidCsrf:
+      description: Sesión válida con CSRF ausente, incorrecto u origen no admitido.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: CSRF_REJECTED
+    Unavailable:
+      description: Dependencia de autenticación no disponible. La operación no se confirma.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            code: AUTH_UNAVAILABLE
+  schemas:
+    Session:
+      type: object
+      additionalProperties: false
+      required: [userId, absoluteExpiresAt, csrfToken]
+      properties:
+        userId:
+          type: string
+          format: uuid
+          description: UUID estable del usuario global, sin permisos por empresa.
+        absoluteExpiresAt:
+          type: string
+          format: date-time
+          description: Vencimiento absoluto. Una sesión puede expirar antes por inactividad o revocación.
+        csrfToken:
+          type: string
+          minLength: 1
+          description: Token CSRF de la sesión para uso en memoria por la interfaz.
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          enum: [SESSION_REQUIRED, CSRF_REJECTED, AUTH_UNAVAILABLE]
