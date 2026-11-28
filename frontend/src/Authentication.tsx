@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 
 type Session = { userId: string; csrfToken: string }
 type View =
@@ -30,7 +31,9 @@ async function readSession(signal: AbortSignal): Promise<Session | null> {
   return { userId: body.userId, csrfToken: body.csrfToken }
 }
 
-export function Authentication() {
+export function Authentication({ children }: {
+  children?: (session: Session, recheck: () => void) => ReactNode
+} = {}) {
   const [view, setView] = useState<View>({ kind: 'checking' })
   const [notice, setNotice] = useState('')
   const [ending, setEnding] = useState(false)
@@ -172,6 +175,7 @@ export function Authentication() {
           Reintentar la consulta de sesión
         </button>
       )}
+      {view.kind === 'authenticated' && !ending && children?.(view.session, () => { void checkSession() })}
     </section>
   )
 }

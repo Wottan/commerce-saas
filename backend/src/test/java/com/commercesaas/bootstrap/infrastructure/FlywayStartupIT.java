@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.util.UUID;
 
 import com.commercesaas.CommerceSaasApplication;
+import com.commercesaas.testing.DatabaseRoles;
+import org.junit.jupiter.api.BeforeAll;
 import com.github.dockerjava.api.model.ExposedPort;
 import com.github.dockerjava.api.model.PortBinding;
 import com.github.dockerjava.api.model.Ports;
@@ -35,22 +37,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class FlywayStartupIT {
 
     @Container
-    private static final PostgreSQLContainer<?> POSTGRES = new PostgreSQLContainer<>(
+    private static final PostgreSQLContainer<?> POSTGRES = DatabaseRoles.configure(new PostgreSQLContainer<>(
             DockerImageName.parse(System.getProperty("postgres.test.image", "postgres:16-alpine"))
                     .asCompatibleSubstituteFor("postgres"))
             .withPassword(UUID.randomUUID().toString())
             .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
                     new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", 0), ExposedPort.tcp(5432))
-            ));
+            )));
+
+    @BeforeAll
+    static void provisionDatabaseRoles() throws Exception {
+        DatabaseRoles.provision(POSTGRES);
+    }
 
     @Test
     void migratesFreshDatabaseAndKeepsTheSameRecordOnRestart() throws Exception {
         MigrationRecord first;
         try (ConfigurableApplicationContext context = startApplication()) {
-            first = migrationRecord(context.getBean(JdbcTemplate.class));
+            first = migrationRecord(migrationJdbc());
         }
         try (ConfigurableApplicationContext context = startApplication()) {
-            assertEquals(first, migrationRecord(context.getBean(JdbcTemplate.class)));
+            assertEquals(first, migrationRecord(migrationJdbc()));
             verifiesJdbcIdleExpiry(context.getBean(JdbcIndexedSessionRepository.class));
             verifiesDatabaseRecovery(context);
         }
@@ -81,6 +88,9 @@ class FlywayStartupIT {
                 var auth = request(http, port, "/api/auth/session");
                 assertEquals(503, auth.statusCode());
                 assertEquals("{\"code\":\"AUTH_UNAVAILABLE\"}", auth.body());
+                var tenant = request(http, port, "/api/tenants");
+                assertEquals(503, tenant.statusCode());
+                assertEquals("{\"code\":\"AUTH_UNAVAILABLE\"}", tenant.body());
             } finally {
                 docker.unpauseContainerCmd(POSTGRES.getContainerId()).exec();
             }
@@ -120,9 +130,17 @@ class FlywayStartupIT {
         return new SpringApplicationBuilder(CommerceSaasApplication.class).run(
                 "--server.port=0",
                 "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
-                "--spring.datasource.username=" + POSTGRES.getUsername(),
-                "--spring.datasource.password=" + POSTGRES.getPassword()
+                "--spring.datasource.username=" + DatabaseRoles.RUNTIME,
+                "--spring.datasource.password=" + DatabaseRoles.RUNTIME_PASSWORD,
+                "--spring.flyway.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.flyway.user=" + DatabaseRoles.MIGRATOR,
+                "--spring.flyway.password=" + DatabaseRoles.MIGRATOR_PASSWORD
         );
+    }
+
+    private JdbcTemplate migrationJdbc() {
+        return new JdbcTemplate(DatabaseRoles.datasource(POSTGRES, DatabaseRoles.MIGRATOR,
+                DatabaseRoles.MIGRATOR_PASSWORD));
     }
 
     private MigrationRecord migrationRecord(JdbcTemplate jdbc) {

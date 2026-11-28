@@ -45,3 +45,49 @@ button:focus-visible {
   outline: 3px solid #28649a;
   outline-offset: 3px;
 }
+
+.tenancy {
+  margin-block: 1.5rem;
+  border-block-start: 1px solid #a9c5b8;
+}
+
+.tenancy ul {
+  padding-inline-start: 1.25rem;
+  overflow-wrap: anywhere;
+}
+
+.tenancy li {
+  margin-block: .5rem;
+}
+
+.tenancy nav a[aria-current="page"] {
+  font-weight: bold;
+}
+
+.tenancy form {
+  display: grid;
+  gap: .65rem;
+  margin-block: 1rem;
+}
+
+.tenancy label {
+  display: grid;
+  gap: .25rem;
+}
+
+.tenancy input,
+.tenancy select {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: .5rem;
+  border: 1px solid #49665b;
+  border-radius: .4rem;
+  font: inherit;
+}
+
+.tenant-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+}

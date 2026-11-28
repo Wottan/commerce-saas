@@ -30,3 +30,9 @@ Los entornos de validación usarán datos sintéticos y credenciales locales o e
 Commerce SaaS es una plataforma B2B multiempresa. [US-002 — Autenticación e identidad](../tasks/US-002.md) propone que las personas puedan iniciar y cerrar sesión y que la plataforma reconozca su identidad global. US-003 definirá empresas, sucursales y membresías. Cualquier permiso sobre una empresa deberá evaluarse en el contexto de esa empresa en el backend.
 
 El alcance, los criterios, el diseño, el contrato HTTP y los ADR de US-002 cuentan con aprobación humana para la implementación.
+
+## Multiempresa y sucursales
+
+[US-003 — Multiempresa y sucursales](../tasks/US-003.md) propone que cada comercio administre sus sucursales y el acceso de sus integrantes. La misma identidad global de US-002 podrá pertenecer a varias empresas con permisos distintos. El backend deberá validar la membresía y el permiso para cada operación en la empresa solicitada.
+
+Este incremento prepara el alcance de empresa y sucursal que consumirán catálogo, stock, cajas y terminales POS. El alcance de US-003, sus criterios y los roles iniciales `ADMIN` y `MEMBER` cuentan con aprobación humana. El diseño técnico requiere aprobación antes de implementar.

@@ -1,0 +1,589 @@
+openapi: 3.0.3
+info:
+  title: Commerce SaaS Multiempresa
+  version: 0.1.0
+  description: Contrato propuesto de US-003. El alta de empresas usa un canal operativo separado.
+servers:
+  - url: /
+security:
+  - browserSession: []
+paths:
+  /api/tenants:
+    get:
+      operationId: listMyTenants
+      summary: Lista únicamente empresas con membresía vigente del solicitante
+      parameters:
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+    get:
+      operationId: getTenant
+      summary: Consulta la empresa autorizada
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Tenant'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/context:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+    get:
+      operationId: validateTenantContext
+      summary: Consulta la empresa y rol vigentes para seleccionar contexto en la pestaña
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TenantContext'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+    get:
+      operationId: listStores
+      summary: Lista sucursales de la empresa autorizada
+      parameters:
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorePage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: createStore
+      summary: Crea una sucursal como ADMIN
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+        - $ref: '#/components/parameters/origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreInput'
+      responses:
+        '201':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+            Location:
+              description: Ruta de la sucursal creada.
+              schema:
+                type: string
+                format: uri-reference
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Store'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StoreConflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/storeId'
+    get:
+      operationId: getStore
+      summary: Consulta una sucursal de la empresa autorizada
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Store'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: replaceStore
+      summary: Reemplaza nombre y código de la sucursal como ADMIN
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+        - $ref: '#/components/parameters/origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/StoreInput'
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Store'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/StoreConflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/memberships:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+    get:
+      operationId: listMemberships
+      summary: Lista membresías de la empresa como ADMIN, incluidas las revocadas
+      parameters:
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MembershipPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/memberships/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/userId'
+    put:
+      operationId: assignMembership
+      summary: Crea o reactiva la membresía o cambia su rol como ADMIN
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+        - $ref: '#/components/parameters/origin'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RoleInput'
+      responses:
+        '200':
+          description: Operación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Membership'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/MembershipConflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    delete:
+      operationId: revokeMembership
+      summary: Revoca la membresía como ADMIN y devuelve 204 si ya estaba revocada
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+        - $ref: '#/components/parameters/origin'
+      responses:
+        '204':
+          description: Revocación confirmada.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/MembershipConflict'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    browserSession:
+      type: apiKey
+      in: cookie
+      name: __Host-commerce_session
+      description: Sesión BFF de US-002, HttpOnly, Secure y SameSite=Lax.
+  parameters:
+    tenantId:
+      name: tenantId
+      in: path
+      required: true
+      description: Empresa declarada. El servidor valida la membresía.
+      schema:
+        $ref: '#/components/schemas/Id'
+    storeId:
+      name: storeId
+      in: path
+      required: true
+      description: Sucursal dentro de la empresa de la ruta.
+      schema:
+        $ref: '#/components/schemas/Id'
+    userId:
+      name: userId
+      in: path
+      required: true
+      description: UUID de usuario global que identifica la membresía dentro de la empresa.
+      schema:
+        $ref: '#/components/schemas/Id'
+    csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Token CSRF de la sesión, obtenido de GET /api/auth/session.
+      schema:
+        type: string
+        minLength: 1
+    origin:
+      name: Origin
+      in: header
+      required: true
+      description: Origen exacto de la aplicación, enviado por el navegador.
+      schema:
+        type: string
+        format: uri
+    after:
+      name: after
+      in: query
+      description: UUID exclusivo de la última fila de la página anterior. Se aplica al mismo ámbito autorizado y el orden es UUID ascendente.
+      schema:
+        $ref: '#/components/schemas/Id'
+    limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+  headers:
+    NoStore:
+      required: true
+      schema:
+        type: string
+        enum: [no-store]
+  responses:
+    BadRequest:
+      description: Entrada inválida. Los campos no declarados, incluidos tenant y propietario en cuerpos, se rechazan.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            INVALID_REQUEST:
+              value:
+                code: INVALID_REQUEST
+    Unauthorized:
+      description: Sesión ausente, inválida, vencida o usuario global inactivo. Precede a la validación CSRF.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            SESSION_REQUIRED:
+              value:
+                code: SESSION_REQUIRED
+    Forbidden:
+      description: Sesión válida con origen o CSRF rechazados antes de consultar el tenant, o rol insuficiente en una empresa accesible.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            CSRF_REJECTED:
+              value:
+                code: CSRF_REJECTED
+            FORBIDDEN:
+              value:
+                code: FORBIDDEN
+    NotFound:
+      description: Recurso no disponible en el ámbito autorizado. Mismo cuerpo para objeto inexistente, ajeno o empresa sin membresía.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            NOT_FOUND:
+              value:
+                code: NOT_FOUND
+    StoreConflict:
+      description: El código ya existe dentro de esta empresa.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            STORE_CODE_CONFLICT:
+              value:
+                code: STORE_CODE_CONFLICT
+    MembershipConflict:
+      description: Tras autorizar al ADMIN, el cambio dejaría la empresa sin administrador elegible, o el usuario destino está ausente o suspendido. Ambos estados del usuario destino tienen el mismo error.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            LAST_ADMIN:
+              value:
+                code: LAST_ADMIN
+            TARGET_NOT_ELIGIBLE:
+              value:
+                code: TARGET_NOT_ELIGIBLE
+    Unavailable:
+      description: Dependencia no disponible. No se confirma la operación.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          examples:
+            SERVICE_UNAVAILABLE:
+              value:
+                code: SERVICE_UNAVAILABLE
+            AUTH_UNAVAILABLE:
+              value:
+                code: AUTH_UNAVAILABLE
+  schemas:
+    Id:
+      type: string
+      format: uuid
+    Name:
+      type: string
+      minLength: 1
+      maxLength: 120
+      description: Nombre recortado, con contenido además de espacios.
+    StoreCode:
+      type: string
+      minLength: 1
+      maxLength: 32
+      pattern: '^[A-Z0-9][A-Z0-9_-]*$'
+    Role:
+      type: string
+      enum: [ADMIN, MEMBER]
+    MembershipStatus:
+      type: string
+      enum: [ACTIVE, REVOKED]
+    Tenant:
+      type: object
+      additionalProperties: false
+      required: [id, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        name:
+          $ref: '#/components/schemas/Name'
+    TenantContext:
+      type: object
+      additionalProperties: false
+      required: [tenant, role]
+      properties:
+        tenant:
+          $ref: '#/components/schemas/Tenant'
+        role:
+          $ref: '#/components/schemas/Role'
+    Store:
+      type: object
+      additionalProperties: false
+      required: [id, code, name]
+      properties:
+        id:
+          $ref: '#/components/schemas/Id'
+        code:
+          $ref: '#/components/schemas/StoreCode'
+        name:
+          $ref: '#/components/schemas/Name'
+    StoreInput:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code:
+          $ref: '#/components/schemas/StoreCode'
+        name:
+          $ref: '#/components/schemas/Name'
+    Membership:
+      type: object
+      additionalProperties: false
+      required: [userId, role, status]
+      properties:
+        userId:
+          $ref: '#/components/schemas/Id'
+        role:
+          $ref: '#/components/schemas/Role'
+        status:
+          $ref: '#/components/schemas/MembershipStatus'
+    RoleInput:
+      type: object
+      additionalProperties: false
+      required: [role]
+      properties:
+        role:
+          $ref: '#/components/schemas/Role'
+    TenantPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/TenantContext'
+        nextAfter:
+          description: Cursor de continuación. Si falta, se llegó a la última página.
+          type: string
+          format: uuid
+    StorePage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Store'
+        nextAfter:
+          description: Cursor de continuación. Si falta, se llegó a la última página.
+          type: string
+          format: uuid
+    MembershipPage:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/Membership'
+        nextAfter:
+          description: Cursor de continuación. Si falta, se llegó a la última página.
+          type: string
+          format: uuid
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          enum: [INVALID_REQUEST, SESSION_REQUIRED, CSRF_REJECTED, FORBIDDEN, NOT_FOUND, STORE_CODE_CONFLICT, LAST_ADMIN, TARGET_NOT_ELIGIBLE, SERVICE_UNAVAILABLE, AUTH_UNAVAILABLE]

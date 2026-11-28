@@ -1,28 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { logIn } from './auth-fixture'
 
 test.skip(process.env.AUTH_E2E !== '1', 'Requiere el entorno aislado de autenticación.')
-
-function fixture(name: string): string {
-  const value = process.env[name]
-  if (!value) throw new Error(`Falta la variable de fixture ${name}.`)
-  return value
-}
-
-async function logIn(page: Page, userVariable: string, passwordVariable: string) {
-  const username = fixture(userVariable)
-  const password = fixture(passwordVariable)
-  const timeout = 15_000
-  try {
-    await page.getByRole('link', { name: 'Iniciar sesión', exact: true }).click({ timeout })
-    await page.locator('input[name="username"]').fill(username, { timeout })
-    await page.locator('input[name="password"]').fill(password, { timeout })
-    await page.locator('form').filter({ has: page.locator('input[name="password"]') })
-      .locator('[type="submit"]').click({ timeout })
-  } catch {
-    // Playwright call logs can contain credentials and the URL of the OIDC callback.
-    throw new Error('No se pudo completar la navegación de login en el proveedor de pruebas.')
-  }
-}
 
 test('sesión real, recarga, CSRF y logout entre pestañas', async ({ page, context }) => {
   await page.goto('/')
