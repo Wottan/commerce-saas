@@ -27,3 +27,5 @@ This repository is its own Git and GitHub project, not part of the Software Fact
 Only edit files within this product workspace. Never modify other products or the factory.
 Use factory/workflows/create-product.md for new features and factory/workflows/enhance-product.md for maintenance.
 Never create or publish a remote repository without the owner's explicit approval.
+
+Follow factory/policies/agent-orchestration.md. Use the story checkpoint and impact-based gates for product changes.
