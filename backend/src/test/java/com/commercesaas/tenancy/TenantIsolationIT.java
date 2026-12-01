@@ -62,8 +62,9 @@ class TenantIsolationIT {
                 """, session);
         DatabaseRoles.provision(POSTGRES);
         var migrator = DatabaseRoles.datasource(POSTGRES, DatabaseRoles.MIGRATOR, DatabaseRoles.MIGRATOR_PASSWORD);
+        assertEquals(2, Flyway.configure().dataSource(migrator).target("5").load().migrate().migrationsExecuted);
         var flyway = Flyway.configure().dataSource(migrator).load();
-        assertEquals(2, flyway.migrate().migrationsExecuted);
+        assertEquals(1, flyway.migrate().migrationsExecuted);
         assertEquals(0, flyway.migrate().migrationsExecuted);
 
         var config = new HikariConfig();
@@ -318,6 +319,212 @@ class TenantIsolationIT {
     private static void context(JdbcTemplate jdbc, UUID actor, UUID tenant) {
         jdbc.queryForObject("SELECT set_config('commerce.actor_id', ?, true)", String.class, actor.toString());
         jdbc.queryForObject("SELECT set_config('commerce.tenant_id', ?, true)", String.class, tenant.toString());
+    }
+
+    @Test
+    void staleGrantAndRetirementCannotUndoLaterDecisions() {
+        UUID admin = user();
+        UUID member = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID otherStore = operationalStore(tenant, admin);
+        assign(transaction, runtime, tenant, admin, member, "MEMBER");
+
+        String absent = operationalEtag(tenant, store, admin, member);
+        operationalChange(tenant, store, admin, member, absent, "ASSIGN", "OPERADOR_CAJA", null);
+        String granted = operationalEtag(tenant, store, admin, member);
+        assertSqlState("P2012", () ->
+                operationalChange(tenant, store, admin, member, absent, "ASSIGN", "OPERADOR_CAJA", null));
+        assertSqlState("P2001", () -> operationalRole(tenant, otherStore, member));
+        assertEquals("OPERADOR_CAJA", operationalRole(tenant, store, member));
+
+        operationalChange(tenant, store, admin, member, granted, "REVOKE", null, "ACCESS_REVIEW");
+        String revoked = operationalEtag(tenant, store, admin, member);
+        assertSqlState("P2012", () ->
+                operationalChange(tenant, store, admin, member, granted, "ASSIGN", "OPERADOR_CAJA", null));
+        assertSqlState("P2001", () -> operationalRole(tenant, store, member));
+        operationalChange(tenant, store, admin, member, revoked, "ASSIGN", "RESPONSABLE_SUCURSAL", null);
+        assertSqlState("P2012", () ->
+                operationalChange(tenant, store, admin, member, granted, "REVOKE", null, "ACCESS_REVIEW"));
+        assertEquals("RESPONSABLE_SUCURSAL", operationalRole(tenant, store, member));
+        int auditCount = transaction.execute(status -> {
+            operationalContext(tenant, store, admin);
+            return runtime.queryForList("""
+                    SELECT * FROM commerce.list_operational_audit(?, ?, NULL, NULL, 10)
+                    """, tenant, store).size();
+        });
+        assertEquals(3, auditCount);
+    }
+
+    @Test
+    void suspensionAndRestorationInvalidateAnAbsentAssignmentCondition() {
+        UUID admin = user();
+        UUID member = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        assign(transaction, runtime, tenant, admin, member, "MEMBER");
+        String absent = operationalEtag(tenant, store, admin, member);
+
+        operator.update("UPDATE commerce.global_user SET status = 'SUSPENDED' WHERE id = ?", member);
+        inspector.update("UPDATE commerce.global_user SET status = 'ACTIVE' WHERE id = ?", member);
+
+        assertSqlState("P2012", () ->
+                operationalChange(tenant, store, admin, member, absent, "ASSIGN", "OPERADOR_CAJA", null));
+        String refreshed = operationalEtag(tenant, store, admin, member);
+        operationalChange(tenant, store, admin, member, refreshed, "ASSIGN", "OPERADOR_CAJA", null);
+        operator.update("UPDATE commerce.global_user SET status = 'SUSPENDED' WHERE id = ?", member);
+        inspector.update("UPDATE commerce.global_user SET status = 'ACTIVE' WHERE id = ?", member);
+        assertSqlState("P2001", () -> operationalRole(tenant, store, member));
+        assertEquals("REVOKED", transaction.execute(status -> {
+            operationalContext(tenant, store, admin);
+            return runtime.queryForObject("SELECT state FROM commerce.get_operational_assignment(?, ?, ?)",
+                    String.class, tenant, store, member);
+        }));
+    }
+
+    @Test
+    void twoAdministratorsWithCurrentConditionsCanConfirmOnlyOneGrant() throws Exception {
+        UUID admin = user();
+        UUID peer = user();
+        UUID member = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        assign(transaction, runtime, tenant, admin, peer, "ADMIN");
+        assign(transaction, runtime, tenant, admin, member, "MEMBER");
+        String original = operationalEtag(tenant, store, admin, member);
+        String peerOriginal = operationalEtag(tenant, store, peer, member);
+
+        var source = DatabaseRoles.datasource(POSTGRES, DatabaseRoles.RUNTIME, DatabaseRoles.RUNTIME_PASSWORD);
+        var peerJdbc = new JdbcTemplate(source);
+        var peerTransaction = new TransactionTemplate(new DataSourceTransactionManager(source));
+        var start = new CyclicBarrier(2);
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var first = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return grantOutcome(transaction, runtime, tenant, store, admin, member, original, "OPERADOR_CAJA");
+            });
+            var second = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                return grantOutcome(peerTransaction, peerJdbc, tenant, store, peer, member,
+                        peerOriginal, "RESPONSABLE_SUCURSAL");
+            });
+            assertEquals(java.util.Set.of("CONFIRMED", "P2012"),
+                    new java.util.HashSet<>(java.util.List.of(first.get(10, TimeUnit.SECONDS),
+                            second.get(10, TimeUnit.SECONDS))));
+        }
+        assertEquals(1L, inspector.queryForObject("""
+                SELECT count(*) FROM commerce.store_operational_audit WHERE tenant_id = ? AND store_id = ?
+                """, Long.class, tenant, store));
+    }
+
+    @Test
+    void adminCannotReuseConditionAfterLosingAndRegainingAdministration() {
+        UUID admin = user();
+        UUID peer = user();
+        UUID member = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        assign(transaction, runtime, tenant, admin, peer, "ADMIN");
+        assign(transaction, runtime, tenant, admin, member, "MEMBER");
+        String original = operationalEtag(tenant, store, admin, member);
+        assign(transaction, runtime, tenant, peer, admin, "MEMBER");
+        assertSqlState("P2002", () ->
+                operationalChange(tenant, store, admin, member, original, "ASSIGN", "OPERADOR_CAJA", null));
+        assign(transaction, runtime, tenant, peer, admin, "ADMIN");
+        assertSqlState("P2012", () ->
+                operationalChange(tenant, store, admin, member, original, "ASSIGN", "OPERADOR_CAJA", null));
+        operationalChange(tenant, store, admin, member, operationalEtag(tenant, store, admin, member),
+                "ASSIGN", "OPERADOR_CAJA", null);
+    }
+
+    @Test
+    void auditFailureRollsBackGrantAndLeavesOriginalConditionUsable() {
+        UUID admin = user();
+        UUID member = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        assign(transaction, runtime, tenant, admin, member, "MEMBER");
+        String initial = operationalEtag(tenant, store, admin, member);
+        inspector.execute("""
+                ALTER TABLE commerce.store_operational_audit ADD CONSTRAINT test_reject_operational_audit
+                CHECK (target_user_id <> '%s'::uuid)
+                """.formatted(member));
+        try {
+            assertSqlState("23514", () ->
+                    operationalChange(tenant, store, admin, member, initial, "ASSIGN", "OPERADOR_CAJA", null));
+            assertEquals(initial, operationalEtag(tenant, store, admin, member));
+            assertSqlState("P2001", () -> operationalRole(tenant, store, member));
+        } finally {
+            inspector.execute("ALTER TABLE commerce.store_operational_audit DROP CONSTRAINT test_reject_operational_audit");
+        }
+        operationalChange(tenant, store, admin, member, initial, "ASSIGN", "OPERADOR_CAJA", null);
+    }
+
+    @Test
+    void roleGrantsCannotSetEpochsOnInsert() {
+        assertFalse(inspector.queryForObject("""
+                SELECT has_column_privilege('commerce_operator', 'commerce.global_user', 'access_epoch', 'INSERT')
+                    OR has_column_privilege('commerce_tenant_mutator', 'commerce.tenant_membership', 'access_epoch', 'INSERT')
+                """, Boolean.class));
+    }
+
+    private static String grantOutcome(TransactionTemplate tx, JdbcTemplate jdbc, UUID tenant, UUID store,
+                                       UUID actor, UUID target, String etag, String role) {
+        try {
+            tx.executeWithoutResult(status -> {
+                context(jdbc, actor, tenant);
+                jdbc.queryForObject("SELECT set_config('commerce.store_id', ?, true)", String.class, store.toString());
+                jdbc.queryForList("SELECT commerce.change_operational_assignment(?, ?, ?, ?, 'ASSIGN', ?, NULL)",
+                        tenant, store, target, etag, role);
+            });
+            return "CONFIRMED";
+        } catch (DataAccessException failure) {
+            return ((java.sql.SQLException) failure.getMostSpecificCause()).getSQLState();
+        }
+    }
+
+    private static UUID operationalStore(UUID tenant, UUID admin) {
+        UUID store = UUID.randomUUID();
+        transaction.executeWithoutResult(status -> {
+            context(runtime, admin, tenant);
+            runtime.update("INSERT INTO commerce.store(tenant_id, id, code, name) VALUES (?, ?, ?, 'Operational')",
+                    tenant, store, store.toString().substring(0, 8).toUpperCase(java.util.Locale.ROOT));
+        });
+        return store;
+    }
+
+    private static void operationalContext(UUID tenant, UUID store, UUID actor) {
+        context(runtime, actor, tenant);
+        runtime.queryForObject("SELECT set_config('commerce.store_id', ?, true)", String.class, store.toString());
+    }
+
+    private static String operationalEtag(UUID tenant, UUID store, UUID actor, UUID target) {
+        return transaction.execute(status -> {
+            operationalContext(tenant, store, actor);
+            return runtime.queryForObject("SELECT etag FROM commerce.get_operational_assignment(?, ?, ?)",
+                    String.class, tenant, store, target);
+        });
+    }
+
+    private static String operationalRole(UUID tenant, UUID store, UUID actor) {
+        return transaction.execute(status -> {
+            operationalContext(tenant, store, actor);
+            return runtime.queryForObject("SELECT commerce.get_operational_access(?, ?)", String.class, tenant, store);
+        });
+    }
+
+    private static void operationalChange(UUID tenant, UUID store, UUID actor, UUID target, String etag,
+                                          String action, String role, String reason) {
+        transaction.executeWithoutResult(status -> {
+            operationalContext(tenant, store, actor);
+            runtime.queryForList("SELECT commerce.change_operational_assignment(?, ?, ?, ?, ?, ?, ?)",
+                    tenant, store, target, etag, action, role, reason);
+        });
+    }
+
+    private static void assertSqlState(String expected, org.junit.jupiter.api.function.Executable action) {
+        DataAccessException failure = assertThrows(DataAccessException.class, action);
+        assertEquals(expected, ((java.sql.SQLException) failure.getMostSpecificCause()).getSQLState());
     }
 
     private static long countAllStores() {

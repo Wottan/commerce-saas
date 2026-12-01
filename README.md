@@ -111,3 +111,9 @@ SELECT commerce.provision_tenant(:'tenant_name', :'admin_id'::uuid);
 ```
 
 La operación confirma la empresa, su primer administrador y la auditoría en la misma transacción. Iniciá sesión con ese usuario para seleccionar la empresa y gestionar sucursales y membresías. La aplicación usa `commerce_app` y Flyway usa `commerce_migrator`. El operador conserva una credencial distinta. Ver [US-003](docs/tasks/US-003.md) y el [contrato HTTP](docs/architecture/openapi-us-003.yaml).
+
+## Roles operativos por sucursal
+
+Antes de actualizar una instalación que ya tiene V5, volvé a ejecutar `infra/provision-db-roles.sql` con el administrador autorizado de PostgreSQL y las credenciales del entorno. El procedimiento prepara los roles internos que exige V6. Flyway la aplica durante el siguiente arranque.
+
+En **Empresas**, seleccioná una empresa y abrí **Roles operativos** en la sucursal. El administrador puede consultar, otorgar, cambiar y retirar roles, y consultar la auditoría. Si dos administradores cambian el mismo estado, la interfaz pide consultar de nuevo antes de confirmar otra escritura. Ver el [contrato HTTP](docs/architecture/openapi-us-004-1.yaml).

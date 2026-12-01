@@ -102,3 +102,60 @@ test('asigna, cambia y revoca una membresía en una sesión ya iniciada', async 
     await recipientContext.close()
   }
 })
+
+test('aplica roles por sucursal y rechaza una edición obsoleta', async ({ page, browser, baseURL }) => {
+  const tenant = fixture('TENANT_E2E_A')
+  const target = fixture('TENANT_E2E_OTHER')
+  const membership = `/api/tenants/${tenant}/memberships/${target}`
+  await page.goto(`/tenants/${tenant}`)
+  await logIn(page, 'AUTH_E2E_USERNAME', 'AUTH_E2E_PASSWORD')
+  await expect(page.getByText('Sesión iniciada')).toBeVisible()
+  await page.goto(`/tenants/${tenant}`)
+  expect((await call(page, membership, 'PUT', { role: 'MEMBER' })).status).toBe(200)
+  for (const [code, name] of [['OPERATIVA', 'Sucursal Operativa'], ['SEGUNDA', 'Sucursal Segunda']]) {
+    expect((await call(page, `/api/tenants/${tenant}/stores`, 'POST', { code, name })).status).toBe(201)
+  }
+  const stores: Array<{ id: string; code: string }> = (await call(page, `/api/tenants/${tenant}/stores`)).body.items
+  const branch = (code: string) => `/api/tenants/${tenant}/stores/${stores.find((store) => store.code === code)!.id}`
+  const first = branch('OPERATIVA')
+  const second = branch('SEGUNDA')
+  const assignment = `${first}/operational-assignments/${target}`
+  const stale = await page.evaluate(async (path) => {
+    const response = await fetch(path)
+    return { tag: response.headers.get('ETag'), state: (await response.json()).state }
+  }, assignment)
+  expect(stale).toMatchObject({ tag: expect.any(String), state: 'ABSENT' })
+  await page.reload()
+  await page.getByRole('button', { name: 'Roles operativos de Sucursal Operativa', exact: true }).click()
+  const panel = page.getByRole('region', { name: 'Roles operativos de Sucursal Operativa' })
+  await panel.getByLabel('Usuario de la asignación').selectOption(target)
+  await panel.getByRole('button', { name: 'Consultar asignación' }).click()
+  await panel.getByRole('button', { name: 'Guardar rol operativo' }).click()
+  await expect(panel.getByText('Cambio confirmado.')).toBeVisible()
+  const replay = await page.evaluate(async ({ path, tag }) => {
+    const session = await (await fetch('/api/auth/session')).json()
+    const response = await fetch(path, { method: 'PUT', headers: {
+      'Content-Type': 'application/json', 'X-CSRF-Token': session.csrfToken, 'If-Match': tag!,
+    }, body: JSON.stringify({ action: 'ASSIGN', role: 'RESPONSABLE_SUCURSAL' }) })
+    return response.status
+  }, { path: assignment, tag: stale.tag })
+  expect(replay).toBe(412)
+
+  const recipientContext = await browser.newContext({ baseURL })
+  try {
+    const recipient = await recipientContext.newPage()
+    await recipient.goto('/')
+    await logIn(recipient, 'TENANT_E2E_USERNAME', 'TENANT_E2E_PASSWORD')
+    expect(await call(recipient, `${first}/operational-access`)).toMatchObject({
+      status: 200, body: { effectiveRole: 'OPERADOR_CAJA' },
+    })
+    expect((await call(recipient, `${second}/operational-access`)).status).toBe(404)
+    expect((await call(recipient, `${first}/operational-audit`)).status).toBe(403)
+    expect((await call(page, membership, 'DELETE')).status).toBe(204)
+    expect((await call(recipient, `${first}/operational-access`)).status).toBe(404)
+    const history = await call(page, `${first}/operational-audit`)
+    expect(history.body.items.map((item: { action: string }) => item.action)).toEqual(['REVOKED', 'GRANTED'])
+  } finally {
+    await recipientContext.close()
+  }
+})

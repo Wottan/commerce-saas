@@ -4,6 +4,7 @@ import {
   listPage, TenantError, tenantListPath, tenantPath, tenantRequest, uuidPattern,
 } from './tenantApi'
 import type { Membership, ResultPage, Role, Store, TenantContext } from './tenantApi'
+import { OperationalRoles } from './OperationalRoles'
 
 const routePattern = new RegExp(`^/tenants/(${uuidPattern})/?$`)
 const currentRoute = () => routePattern.exec(window.location.pathname)?.[1]
@@ -31,6 +32,7 @@ type Data = {
 
 export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; recheckSession: () => void }) {
   const [route, setRoute] = useState(currentRoute)
+  const [operationalStore, setOperationalStore] = useState(() => new URLSearchParams(window.location.search).get('sucursal'))
   const [data, setData] = useState<Data>()
   const [notice, setNotice] = useState('')
   const [checking, setChecking] = useState(true)
@@ -59,6 +61,7 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
     setChecking(true)
     setCursors({})
     setRoute(tenant)
+    setOperationalStore(history === 'keep' ? new URLSearchParams(window.location.search).get('sucursal') : null)
     setRevision((value) => value + 1)
     if (history !== 'keep') {
       window.history[history === 'replace' ? 'replaceState' : 'pushState'](
@@ -137,6 +140,13 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
   function page(scope: Cursor, cursor?: string) {
     setCursors((previous) => ({ ...previous, [scope]: cursor }))
     refresh()
+  }
+
+  function openOperationalStore(store: string) {
+    if (!route) return
+    const next = operationalStore === store ? null : store
+    setOperationalStore(next)
+    window.history.pushState(null, '', next ? `${pagePath(route)}?sucursal=${encodeURIComponent(next)}` : pagePath(route))
   }
 
   async function save(path: string, method: 'POST' | 'PUT' | 'DELETE', body?: object) {
@@ -224,7 +234,16 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
               <ul>
                 {data.stores.items.map((store) => (
                   <li key={store.id}>
-                    {store.name} ({store.code})
+                    <span>{store.name} ({store.code})</span>
+                    <button type="button" aria-expanded={operationalStore === store.id}
+                      onClick={() => openOperationalStore(store.id)}>
+                      Roles operativos de {store.name}
+                    </button>
+                    {operationalStore === store.id && data.context && (
+                      <OperationalRoles key={`${route}/${store.id}/${data.context.role}`}
+                        tenant={route} store={store} role={data.context.role} members={data.members.items}
+                        csrfToken={csrfToken} recheckSession={recheckSession} />
+                    )}
                     {data.context?.role === 'ADMIN' && (
                       <details>
                         <summary>Editar {store.name}</summary>
