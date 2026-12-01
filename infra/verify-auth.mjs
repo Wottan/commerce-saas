@@ -2,32 +2,40 @@ import { createHash, randomBytes, X509Certificate } from 'node:crypto';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { get } from 'node:https';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { isolatedDatabaseEnv, provisionDatabase } from './test-database.mjs';
+import { assertFreePort, testPorts } from './test-ports.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const frontend = join(root, 'frontend');
 const local = process.argv.includes('--local');
+const ports = testPorts();
+await Promise.all(Object.values(ports).map(assertFreePort));
 const fixture = mkdtempSync(join(tmpdir(), 'commerce-auth-'));
 const project = 'sf-commerce-saas-test-auth-' + randomBytes(6).toString('hex');
 const cert = join(fixture, 'cert.pem');
 const key = join(fixture, 'key.pem');
 const trustStore = join(fixture, 'trust.p12');
-const issuer = 'https://localhost:18443/realms/commerce';
-const origin = 'https://127.0.0.1:5173';
+const keycloakUrl = new URL(`https://localhost:${ports.keycloak}`);
+const issuer = `${keycloakUrl.origin}/realms/commerce`;
+const origin = new URL(`https://127.0.0.1:${ports.frontend}`).origin;
+const backendOrigin = `http://127.0.0.1:${ports.backend}`;
 const userSubject = '7d745884-f100-4ca1-8bfc-afc3fa9a0fcb';
 const tenantUserSubject = '7d745884-f100-4ca1-8bfc-afc3fa9a0fcc';
 const env = {
   ...process.env,
   COMPOSE_PROJECT_NAME: project,
   AUTH_FIXTURE_DIR: fixture,
-  ...isolatedDatabaseEnv(),
-  SERVER_PORT: '8080',
-  API_PROXY_TARGET: 'http://127.0.0.1:8080',
+  ...isolatedDatabaseEnv(ports.postgres),
+  COMMERCE_TEST_FRONTEND_PORT: String(ports.frontend),
+  COMMERCE_TEST_KEYCLOAK_PORT: String(ports.keycloak),
+  COMMERCE_TEST_KEYCLOAK_PORT_SUFFIX: keycloakUrl.port ? `:${keycloakUrl.port}` : '',
+  SERVER_ADDRESS: '127.0.0.1',
+  SERVER_PORT: String(ports.backend),
+  API_PROXY_TARGET: backendOrigin,
   OIDC_ISSUER_URI: issuer,
   OIDC_CLIENT_ID: 'commerce',
   OIDC_CLIENT_SECRET: randomBytes(24).toString('hex'),
@@ -69,14 +77,6 @@ function stop(child) {
   return new Promise((resolve) => {
     child.once('exit', resolve);
     child.kill();
-  });
-}
-
-function assertFreePort(port) {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', () => reject(new Error(`Loopback port ${port} must be free`)));
-    server.listen(port, '127.0.0.1', () => server.close(resolve));
   });
 }
 
@@ -188,7 +188,6 @@ COMMIT;
 }
 
 try {
-  await Promise.all([15432, 8080, 5173, 18443].map(assertFreePort));
   const jar = join(fixture, 'commerce-saas.jar');
   copyFileSync(join(root, 'backend/target/commerce-saas.jar'), jar);
   const ca = prepareFixture();
@@ -202,11 +201,13 @@ try {
     `-Djavax.net.ssl.trustStorePassword=${env.AUTH_TRUSTSTORE_PASSWORD}`,
     '-jar', jar,
   ]);
-  await waitFor('http://127.0.0.1:8080/api/health', async (url) => (await fetch(url, {
+  await waitFor(`${backendOrigin}/api/health`, async (url) => (await fetch(url, {
     signal: AbortSignal.timeout(1500),
   })).ok, backend);
   seedTenants();
-  const vite = start(process.execPath, ['node_modules/vite/bin/vite.js', '--strictPort'], frontend);
+  const vite = start(process.execPath, [
+    'node_modules/vite/bin/vite.js', '--port', String(ports.frontend), '--strictPort',
+  ], frontend);
   await waitFor(origin, async (url) => await status(url, ca) === 200, vite);
   if (local) {
     console.log(`Open ${origin} after trusting ${cert} in your browser. Press Ctrl+C to stop.`);

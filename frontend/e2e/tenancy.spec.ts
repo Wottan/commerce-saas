@@ -63,7 +63,7 @@ test('separa el contexto por pestaña y aplica los permisos y el aislamiento de 
   await expect(otherTab.getByText('Sucursal Sur (SUR)', { exact: true })).toBeVisible()
 })
 
-test('asigna, cambia y revoca una membresía en una sesión ya iniciada', async ({ page, browser }) => {
+test('asigna, cambia y revoca una membresía en una sesión ya iniciada', async ({ page, browser, baseURL }) => {
   const a = fixture('TENANT_E2E_A')
   const b = fixture('TENANT_E2E_B')
   const target = fixture('TENANT_E2E_OTHER')
@@ -71,7 +71,7 @@ test('asigna, cambia y revoca una membresía en una sesión ya iniciada', async 
   await logIn(page, 'AUTH_E2E_USERNAME', 'AUTH_E2E_PASSWORD')
   await expect(page.getByText('Sesión iniciada')).toBeVisible()
   const membership = `/api/tenants/${a}/memberships/${target}`
-  const recipientContext = await browser.newContext({ baseURL: 'https://127.0.0.1:5173' })
+  const recipientContext = await browser.newContext({ baseURL })
   try {
     const recipient = await recipientContext.newPage()
     await recipient.goto('/')
