@@ -4,15 +4,15 @@
 | --- | --- |
 | Historia | [US-004 — Roles operativos, cajas y terminales POS](../US-004.md) |
 | Base | `pilot/factory-v2.1` y referencia local `origin/main` en `18c7f945ebb53c65ecb684bae45ba80fa890639d`. La auditoría inicial se hizo en `main` del workspace anterior. |
-| Candidato | Candidato local de 35 rutas, sin registro en el índice. Huella `6afa280adb1d4984cb796baed2f9d8835bd108cd`. Ver [gates](quality-gates.md) y [handoff](release-candidate.md). |
-| Flujo y fase | Factory 2.1 RC, `enhance-product`, `INTEGRATION / ACTIVE` para la publicación experimental de US-004.1 |
+| Candidato | Correcciones locales con huella `a430e38169efefb15fa13ecf2e23be7a13198a88` sobre `9c4621b5d07bf2be9849fd9584d42892cb3f4715`, SHA publicado del [PR #5](https://github.com/Wottan/commerce-saas/pull/5). La huella histórica del candidato publicado es `6afa280adb1d4984cb796baed2f9d8835bd108cd`. |
+| Flujo y fase | Factory 2.1 RC, `enhance-product`, `INTEGRATION / ACTIVE` para publicar y verificar el delta de auditoría de US-004.1 |
 | Alcance y criterios | Definición y cuatro incrementos aprobados con las precisiones incorporadas en US-004. US-002 y US-003 son dependencias aprobadas. |
 | Impacto previsto | Nivel 2 por autorización, aislamiento y concurrencia. Nivel 3 si se prepara un candidato de publicación. |
 | Trabajo completado | Implementación de V6, cinco operaciones Java, interfaz React y pruebas de US-004.1. Regresión local US-001 a US-003. Revisiones independientes y corrección del grant heredado sobre épocas y la regresión del selector de sucursales. |
 | Evidencia | [Auditoría inicial](auditoria-inicial.md), [gates del candidato](quality-gates.md) y [handoff](release-candidate.md). |
 | Seguridad y riesgos | Los gates locales verificaron aislamiento, revocación y auditoría atómica. Trivy se cerró sobre los dos digests del fixture. Los hallazgos altos y críticos se evaluaron para uso aislado sin excepciones. |
-| Pendientes | Publicación experimental y CI en el SHA publicado. Merge, despliegue, tags y releases fuera de la autorización. La retención de auditoría y recuperación administrativa siguen pendientes antes de producción. |
-| Próxima acción | Verificar la huella, crear los tres commits aprobados, publicar la rama, abrir un PR en borrador y verificar su CI. |
+| Pendientes | Commit, push no forzado y verificación de CI del delta autorizados. El PR #5 permanece en borrador. La retención de auditoría y la recuperación administrativa siguen pendientes antes de producción. |
+| Próxima acción | Publicar el delta aprobado, verificar su CI y registrar el SHA y el resultado en el PR #5. |
 
 ## Decisiones humanas verificadas
 
@@ -25,12 +25,16 @@
 | US-004.1 | Aprobar diseño y contrato | Huellas del diseño/modelo y OpenAPI 0.2.0 listadas abajo | Aprobada en el mensaje «Apruebo el diseño técnico, el modelo de datos y OpenAPI 0.2.0 de US-004.1» | Vigente para el alcance y contrato aprobados |
 | US-004.1 | Implementar y validar candidato | Slice de roles operativos y quality gates en infraestructura aislada | Autorizada en el mismo mensaje | Vigente para US-004.1 y pruebas aisladas |
 | US-004.1 | Commit, push, PR borrador y verificación de CI | Candidato `6afa280adb1d4984cb796baed2f9d8835bd108cd`, tres commits, rama `pilot/factory-v2.1` contra `main` | Autorizada en el mensaje «Apruebo la publicación experimental del Release Candidate de US-004.1» | Vigente para la publicación experimental. No incluye merge, despliegue, tags, releases ni aceptación de riesgos para producción. |
+| US-004.1 | Corregir H-01 a H-08 y validar localmente | Pruebas afectadas, AGENTS.md del producto y documentación. | Autorizada en el mensaje «US-004.1 — Correcciones de auditoría independiente del PR #5» | Vigente para correcciones locales. La nueva huella requiere autorización adicional para commit, push o merge. |
+| US-004.1 | Commit, push no forzado y verificación de CI | Huella `a430e38169efefb15fa13ecf2e23be7a13198a88` sobre `9c4621b5d07bf2be9849fd9584d42892cb3f4715`, rama `pilot/factory-v2.1` y PR #5 | Autorizada en el mensaje «Apruebo la publicación del candidato corregido de US-004.1» | Vigente para el delta de auditoría y la actualización del PR. Merge, despliegue, tags y releases fuera de la autorización. |
 
 Se aplican gates de nivel 3 para la entrega de candidato. El alcance incluye el módulo Java operativo, V6, aprovisionamiento de roles, interfaz React y sus pruebas. Se preservan los cambios previos de Factory y los verificadores parametrizados.
 
 ## Candidato documental de US-004.1
 
 Huellas Git de los documentos aprobados, calculadas con `git hash-object`. El candidato de implementación completo se identifica en el informe de gates.
+
+**Aprobación técnica vigente.** El diseño, el modelo y OpenAPI 0.2.0 mantienen los blobs exactos que aprobó el usuario. Sus rótulos de propuesta reflejan el momento de redacción y se conservan como parte de esos artefactos. La decisión registrada arriba acredita su aprobación.
 
 | Artefacto | Huella |
 | --- | --- |
@@ -58,9 +62,11 @@ El cambio separado de tooling incluye `README.md`, `frontend/e2e/tenancy.spec.ts
 | Base y runtime Multi-Agent V2 | `PASS`. Evidencia y limitación de conectividad en auditoría inicial. |
 | Alcance documental y referencias locales | `PASS`. Cero referencias locales faltantes. `git diff --check` devolvió 0. |
 | OpenAPI 0.2.0 | `PASS`. Swagger Parser 2.1.27 procesó cuatro rutas con cero diagnósticos. La verificación de contrato confirmó ETag en lectura individual, If-Match requerido, 412 y 428, y 204 sin ETag. |
-| Architecture Gate, revisión focalizada | `GO` para solicitar aprobación. Revisiones y épocas evitan reactivar comandos obsoletos. Precedencia, privilegios, preflight y trazabilidad revisados. Sin bloqueantes abiertos de diseño. |
+| Architecture Gate, revisión focalizada | `APROBADO` por el usuario para los blobs vigentes del diseño, modelo y OpenAPI 0.2.0. El GO de revisión técnica precedió a esa aprobación. |
 | Tooling, controles estáticos | `PASS`. Sintaxis Node de seis archivos, comprobaciones de puertos y JDBC, incluido bootstrap con una variable Keycloak inválida que no aplica al escenario, y render de Compose con defaults, alternativos y Keycloak 443 sin iniciar servicios. |
 | Integración, E2E y regresión US-001 a US-003 | `PASS` local, Maven 29 Surefire y 15 Failsafe, Vitest 11 y Playwright 1 + 5. |
 | Ejecución de migraciones y análisis de dependencias | `PASS`. V5 → V6 y arranque limpio verificados. Escaneos offline de Maven y npm en el informe de gates. |
 | Trivy 0.70.0 y aplicabilidad | `PASS` para el fixture aislado. Se recuperaron los dos reportes completos y la salida 0, se verificó la huella del candidato y del JAR, y se cerró la evaluación sin repetir pruebas ni cambiar componentes. |
 | CI remota | `NOT RUN` para el candidato local. Requiere las autorizaciones de integración aplicables. |
+
+Auditoría H-01 a H-08 cerrada localmente. Backend amplió el fixture y el revisor independiente verificó el blob final. Maven pasó 29 Surefire y 20 Failsafe. La ejecución focalizada posterior pasó los 16 casos de `TenantIsolationIT` finales. El resultado remoto del SHA publicado se conserva como evidencia histórica. Ver la [matriz de cierre](quality-gates.md#cierre-focalizado-de-auditoría).
