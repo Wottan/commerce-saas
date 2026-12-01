@@ -3,7 +3,8 @@
 - Story and impact level
 - Branch, base SHA and candidate revision or worktree diff identifier
 - Date and environment
-- Decision and pending approvals
+- Phase, condition, decision and pending approvals
+- Relevant inputs per control and reason for any invalidation
 
 | Control | Status | Evidence (command, version, exit code, result) | Applicability or justification |
 | --- | --- | --- | --- |
@@ -23,3 +24,5 @@
 | Independent review | | | |
 
 Use PASS, FAIL, NOT RUN or NOT APPLICABLE for each row. Split rows when outcomes differ. Record redacted evidence and scope. Record findings, remediation and explicit exceptions with approver, rationale, owner and expiration.
+
+Distinguish executable checks from declarative checks and desk exercises. Record the candidate each review actually evaluated.

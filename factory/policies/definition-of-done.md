@@ -10,4 +10,4 @@ Choose a level at the start and revisit it if impact grows.
 
 Trace acceptance criteria to implementation and tests. Check builds and database migrations when affected. Document reproducible commands, scope and risks. Use the [quality-gates template](../templates/story/quality-gates.md) and the [security policy](security.md).
 
-Run focused checks during edits. Before merge, bind evidence to the final SHA or the exact candidate diff with its base SHA and relevant inputs. Reuse evidence only when its inputs are unchanged. Record PASS, FAIL, NOT RUN or NOT APPLICABLE with justification. A skipped applicable control cannot count as passed. Get explicit human approval before commit, publication, merge or deployment.
+Run focused checks during edits. Before merge, bind evidence to the final SHA or the exact candidate diff with its base SHA and relevant inputs. Reuse evidence only when its inputs are unchanged. Record PASS, FAIL, NOT RUN or NOT APPLICABLE with justification. A skipped applicable control cannot count as passed. Get explicit human approval before commit, publication (including push), pull request, merge or deployment.

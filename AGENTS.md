@@ -9,7 +9,7 @@ Build and evolve Java 21 / Spring Boot + React / TypeScript products with Postgr
 - Creating a GitHub repository, committing and pushing code, or deploying require explicit human approval. -Publish is opt-in only.
 
 ## Workflow and gates
-1. Read README.md and select exactly one workflow in factory/workflows.
+1. Read README.md and select exactly one workflow in factory/workflows. For tooling maintenance in Commerce SaaS, use enhance-product.
 2. Consult factory/policies and the relevant product documentation.
 3. Product Analyst prepares MVP requirements. STOP for approval.
 4. Architect prepares architecture, OpenAPI and data model. STOP for approval before implementation.
@@ -28,4 +28,4 @@ Only edit files within this product workspace. Never modify other products or th
 Use factory/workflows/create-product.md for new features and factory/workflows/enhance-product.md for maintenance.
 Never create or publish a remote repository without the owner's explicit approval.
 
-Follow factory/policies/agent-orchestration.md. Use the story checkpoint and impact-based gates for product changes.
+Follow factory/policies/agent-orchestration.md. Use the story checkpoint and impact-based gates for product changes. Record action-specific approvals and candidate evidence in the checkpoint. The checkpoint cannot grant authorization. STOP for a required approval or an authorization conflict.

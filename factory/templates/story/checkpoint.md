@@ -1,21 +1,20 @@
 # Story checkpoint
 
-- Story and status
-- Approved scope, criteria and approval reference
-- Branch and base SHA
-- Candidate revision or worktree diff identifier
-- Current phase
-- Completed tasks
-- Pending tasks
-- Modified files
-- Agents, assignments and permissions
-- Agent results and report references
-- Test evidence and quality-gates report
-- Security findings and mitigations
-- Blockers and risks
+- Story, workflow and impact
+- Phase and condition
+- Approved scope, dependencies and acceptance criteria
+- Git baseline (branch and base SHA)
+- Candidate SHA or exact worktree diff identifier (including staged, unstaged and relevant untracked inputs)
+- Completed and pending work
+- Modified files, assignments, permissions and agent reports
+- Quality-gates report and evidence tied to input or candidate
+- Findings, mitigations and blockers
 - Next concrete action
 - Pending human approvals
 
-Copy to docs/tasks/<story>/checkpoint.md. Update after each material stage, before expensive operations and at handoff. Keep credentials, tokens and sensitive data out of checkpoints and linked reports.
+| Story | Authorized action | Scope | Artifact or candidate | Human decision | Source reference | Validity and invalidation reason |
+| --- | --- | --- | --- | --- | --- | --- |
 
-On resume, read the checkpoint and referenced reports, run git status --short --branch and git rev-parse HEAD, and compare the current diff to the candidate. Confirm scope and approvals. Reuse evidence for unchanged inputs and rerun only invalidated or outstanding controls. Resume from the recorded action after reconciliation.
+Copy to docs/tasks/<story>/checkpoint.md. Update after each material stage, before costly checks and before every STOP. Keep secrets and sensitive data out of checkpoints and linked reports. Verify the source decision before protected actions. If inaccessible, obtain human confirmation before proceeding.
+
+On resume, follow the recovery procedure in the orchestration policy. Record which approvals and evidence are still valid, which inputs changed, and which controls must be rerun. Preserve historical decisions and results with their original scope and candidate.
