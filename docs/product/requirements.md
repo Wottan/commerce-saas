@@ -36,3 +36,11 @@ El alcance, los criterios, el diseño, el contrato HTTP y los ADR de US-002 cuen
 [US-003 — Multiempresa y sucursales](../tasks/US-003.md) propone que cada comercio administre sus sucursales y el acceso de sus integrantes. La misma identidad global de US-002 podrá pertenecer a varias empresas con permisos distintos. El backend deberá validar la membresía y el permiso para cada operación en la empresa solicitada.
 
 Este incremento prepara el alcance de empresa y sucursal que consumirán catálogo, stock, cajas y terminales POS. El alcance de US-003, sus criterios y los roles iniciales `ADMIN` y `MEMBER` cuentan con aprobación humana. El diseño técnico requiere aprobación antes de implementar.
+
+## Operación por sucursal, cajas y terminales POS
+
+[US-004](../tasks/US-004.md) incorpora permisos operativos por sucursal, administración de cajas y registro, autorización y revocación de terminales POS. Conserva la identidad global de US-002, los roles de empresa `ADMIN` y `MEMBER` de US-003 y el aislamiento por empresa mediante autorización en el servidor y PostgreSQL RLS.
+
+Cada caja pertenece a una única sucursal. Una sucursal puede disponer de varias cajas online y designar administrativamente como máximo una terminal para uso offline futuro, incluso frente a solicitudes concurrentes. La terminal acredita posesión de credenciales mediante enrolamiento seguro. Vincular varias terminales a una caja no autoriza operar concurrentemente una misma sesión. La autorización offline define elegibilidad para una integración posterior. Catálogo, stock, ventas y sincronización offline tienen su propio alcance en el roadmap.
+
+El alcance funcional, la matriz y la división en cuatro incrementos están aprobados. El diseño técnico está autorizado exclusivamente para US-004.1.

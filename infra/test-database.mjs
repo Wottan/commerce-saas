@@ -4,15 +4,17 @@ import { spawnSync } from 'node:child_process';
 
 const rolePasswords = ['COMMERCE_APP_PASSWORD', 'COMMERCE_MIGRATOR_PASSWORD', 'COMMERCE_OPERATOR_PASSWORD'];
 
-export function isolatedDatabaseEnv() {
+export function isolatedDatabaseEnv(port) {
   const passwords = Object.fromEntries(rolePasswords.map((name) => [name, randomBytes(24).toString('hex')]));
+  const url = `jdbc:postgresql://127.0.0.1:${port}/appdb`;
   return {
     ...passwords,
+    COMMERCE_TEST_POSTGRES_PORT: String(port),
     POSTGRES_PASSWORD: randomBytes(24).toString('hex'),
-    SPRING_DATASOURCE_URL: 'jdbc:postgresql://127.0.0.1:15432/appdb',
+    SPRING_DATASOURCE_URL: url,
     SPRING_DATASOURCE_USERNAME: 'commerce_app',
     SPRING_DATASOURCE_PASSWORD: passwords.COMMERCE_APP_PASSWORD,
-    SPRING_FLYWAY_URL: 'jdbc:postgresql://127.0.0.1:15432/appdb',
+    SPRING_FLYWAY_URL: url,
     SPRING_FLYWAY_USER: 'commerce_migrator',
     SPRING_FLYWAY_PASSWORD: passwords.COMMERCE_MIGRATOR_PASSWORD,
   };

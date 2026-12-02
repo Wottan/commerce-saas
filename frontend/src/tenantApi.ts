@@ -14,12 +14,15 @@ export class TenantError extends Error {
   }
 }
 
-export async function tenantRequest<T>(path: string, signal: AbortSignal, mutation?: {
-  method: 'POST' | 'PUT' | 'DELETE'; csrfToken: string; body?: object
-}): Promise<T> {
+type Mutation = {
+  method: 'POST' | 'PUT' | 'DELETE'; csrfToken: string; body?: object; ifMatch?: string
+}
+
+export async function tenantResponse(path: string, signal: AbortSignal, mutation?: Mutation): Promise<Response> {
   const headers = new Headers({ Accept: 'application/json' })
   if (mutation) headers.set('X-CSRF-Token', mutation.csrfToken)
   if (mutation?.body) headers.set('Content-Type', 'application/json')
+  if (mutation?.ifMatch) headers.set('If-Match', mutation.ifMatch)
   const response = await fetch(path, {
     headers,
     cache: 'no-store',
@@ -34,6 +37,11 @@ export async function tenantRequest<T>(path: string, signal: AbortSignal, mutati
       : undefined
     throw new TenantError(response.status, code)
   }
+  return response
+}
+
+export async function tenantRequest<T>(path: string, signal: AbortSignal, mutation?: Mutation): Promise<T> {
+  const response = await tenantResponse(path, signal, mutation)
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 

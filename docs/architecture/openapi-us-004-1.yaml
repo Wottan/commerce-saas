@@ -1,0 +1,445 @@
+openapi: 3.0.3
+info:
+  title: Commerce SaaS Roles operativos
+  version: 0.2.0
+  description: Contrato propuesto de US-004.1.
+servers:
+  - url: /
+security:
+  - browserSession: []
+paths:
+  /api/tenants/{tenantId}/stores/{storeId}/operational-access:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/storeId'
+    get:
+      operationId: getMyStoreOperationalAccess
+      summary: Consulta el acceso operativo efectivo del actor en la sucursal.
+      responses:
+        '200':
+          description: Acceso vigente a la sucursal.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OperationalAccess'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/operational-assignments:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/storeId'
+    get:
+      operationId: listStoreOperationalAssignments
+      summary: Lista las asignaciones vigentes de la sucursal para ADMIN.
+      parameters:
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Asignaciones vigentes en orden ascendente de UUID del objetivo.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AssignmentPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/operational-assignments/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/storeId'
+      - $ref: '#/components/parameters/userId'
+    get:
+      operationId: getStoreOperationalAssignment
+      summary: Consulta el estado actual como ADMIN, incluida la ausencia de asignación.
+      responses:
+        '200':
+          $ref: '#/components/responses/AssignmentState'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    put:
+      operationId: putStoreOperationalAssignment
+      summary: Otorga, cambia o retira el rol mediante una precondición fuerte.
+      parameters:
+        - $ref: '#/components/parameters/csrf'
+        - $ref: '#/components/parameters/origin'
+        - $ref: '#/components/parameters/ifMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignmentCommand'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoContent'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/PreconditionFailed'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/operational-audit:
+    parameters:
+      - $ref: '#/components/parameters/tenantId'
+      - $ref: '#/components/parameters/storeId'
+    get:
+      operationId: listStoreOperationalAudit
+      summary: Consulta eventos de la sucursal para ADMIN.
+      parameters:
+        - $ref: '#/components/parameters/after'
+        - $ref: '#/components/parameters/limit'
+      responses:
+        '200':
+          description: Eventos en orden descendente de fecha e identificador.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    browserSession:
+      type: apiKey
+      in: cookie
+      name: __Host-commerce_session
+  parameters:
+    tenantId:
+      in: path
+      name: tenantId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    storeId:
+      in: path
+      name: storeId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    userId:
+      in: path
+      name: userId
+      required: true
+      schema:
+        type: string
+        format: uuid
+    csrf:
+      in: header
+      name: X-CSRF-Token
+      required: true
+      description: Token CSRF de la sesión obtenido de GET /api/auth/session.
+      schema:
+        type: string
+        minLength: 1
+    origin:
+      in: header
+      name: Origin
+      required: true
+      schema:
+        type: string
+    ifMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Una única etiqueta fuerte obtenida del recurso individual. Comodines, listas y etiquetas débiles producen 400.
+      schema:
+        type: string
+        maxLength: 256
+        example: '"v1.SWk81W2n9wHHJbs28OTPB0yQA61sHvYkY6se8HoQ7rs"'
+    after:
+      in: query
+      name: after
+      schema:
+        type: string
+        maxLength: 256
+      description: Marcador de la última clave de orden devuelto por el servidor. Los filtros y permisos se aplican independientemente del marcador.
+    limit:
+      in: query
+      name: limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 25
+  headers:
+    NoStore:
+      schema:
+        type: string
+        enum: [no-store]
+  responses:
+    NoContent:
+      description: Cambio confirmado o estado solicitado ya vigente. Consultar el recurso individual para obtener su etiqueta actual.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+    AssignmentState:
+      description: Estado individual actual y etiqueta fuerte del recurso.
+      headers:
+        ETag:
+          schema:
+            type: string
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AssignmentState'
+    PreconditionFailed:
+      description: La etiqueta no coincide. No se modifica el estado. Volver a consultar y confirmar la intención.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    PreconditionRequired:
+      description: Falta If-Match. No se modifica el estado.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    BadRequest:
+      description: Identificador, página, cursor, cuerpo o etiqueta de precondición inválidos.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: Sesión ausente o inválida, incluida identidad global suspendida.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: Falta rol administrativo o falla el control de origen o CSRF.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: Recurso no disponible. Respuesta uniforme para ausencia o falta de acceso al recurso.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: El objetivo de esta empresa no es elegible para ASSIGN o no hay asignación que retirar con REVOKE.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unavailable:
+      description: Operación temporalmente indisponible.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    StoreOperationalRole:
+      type: string
+      enum: [RESPONSABLE_SUCURSAL, OPERADOR_CAJA]
+    NullableStoreOperationalRole:
+      type: string
+      nullable: true
+      enum: [RESPONSABLE_SUCURSAL, OPERADOR_CAJA, null]
+    OperationalAccess:
+      type: object
+      required: [storeId, effectiveRole]
+      properties:
+        storeId:
+          type: string
+          format: uuid
+        effectiveRole:
+          type: string
+          enum: [ADMIN, RESPONSABLE_SUCURSAL, OPERADOR_CAJA]
+    AssignmentState:
+      type: object
+      required: [userId, state, role]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        state:
+          type: string
+          enum: [ABSENT, ACTIVE, REVOKED]
+        role:
+          $ref: '#/components/schemas/NullableStoreOperationalRole'
+    AssignmentCommand:
+      oneOf:
+        - $ref: '#/components/schemas/AssignmentRequest'
+        - $ref: '#/components/schemas/RevocationRequest'
+      discriminator:
+        propertyName: action
+        mapping:
+          ASSIGN: '#/components/schemas/AssignmentRequest'
+          REVOKE: '#/components/schemas/RevocationRequest'
+    AssignmentRequest:
+      type: object
+      additionalProperties: false
+      required: [action, role]
+      properties:
+        action:
+          type: string
+          enum: [ASSIGN]
+        role:
+          $ref: '#/components/schemas/StoreOperationalRole'
+    RevocationRequest:
+      type: object
+      additionalProperties: false
+      required: [action, reason]
+      properties:
+        action:
+          type: string
+          enum: [REVOKE]
+        reason:
+          type: string
+          enum: [CHANGE_OF_DUTIES, ACCESS_REVIEW, SECURITY]
+    ActiveAssignment:
+      type: object
+      required: [userId, role]
+      properties:
+        userId:
+          type: string
+          format: uuid
+        role:
+          $ref: '#/components/schemas/StoreOperationalRole'
+    AssignmentPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ActiveAssignment'
+        nextCursor:
+          type: string
+          nullable: true
+          maxLength: 256
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        nextCursor:
+          type: string
+          nullable: true
+          maxLength: 256
+    AuditEvent:
+      type: object
+      required: [id, occurredAt, actorKind, actorUserId, targetUserId, action, reason, result, previousRole, newRole]
+      properties:
+        id:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        actorKind:
+          type: string
+          enum: [GLOBAL_USER, OPERATOR]
+        actorUserId:
+          type: string
+          format: uuid
+          nullable: true
+          description: UUID del actor web. Nulo cuando el evento proviene del canal operativo.
+        targetUserId:
+          type: string
+          format: uuid
+        action:
+          type: string
+          enum: [GRANTED, CHANGED, REVOKED]
+        reason:
+          type: string
+          nullable: true
+          enum: [CHANGE_OF_DUTIES, ACCESS_REVIEW, SECURITY, MEMBERSHIP_REVOKED, PROMOTED_TO_ADMIN, GLOBAL_SUSPENSION, null]
+        result:
+          type: string
+          enum: [CONFIRMED]
+        previousRole:
+          $ref: '#/components/schemas/NullableStoreOperationalRole'
+        newRole:
+          $ref: '#/components/schemas/NullableStoreOperationalRole'
+    Error:
+      type: object
+      additionalProperties: false
+      required: [code]
+      properties:
+        code:
+          type: string
+          enum: [INVALID_REQUEST, SESSION_REQUIRED, CSRF_REJECTED, FORBIDDEN, NOT_FOUND, TARGET_NOT_ELIGIBLE, ASSIGNMENT_ABSENT, PRECONDITION_FAILED, PRECONDITION_REQUIRED, SERVICE_UNAVAILABLE, AUTH_UNAVAILABLE]

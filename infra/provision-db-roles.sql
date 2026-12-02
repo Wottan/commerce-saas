@@ -20,7 +20,9 @@ DO $$ BEGIN RAISE EXCEPTION 'Distinct nonblank database role passwords are requi
 
 SELECT format('CREATE ROLE %I', role_name)
 FROM (VALUES ('commerce_app'), ('commerce_migrator'), ('commerce_operator'),
-             ('commerce_tenant_discovery'), ('commerce_tenant_mutator')) AS required(role_name)
+             ('commerce_tenant_discovery'), ('commerce_tenant_mutator'),
+             ('commerce_operational_reader'), ('commerce_operational_writer'),
+             ('commerce_operational_identity'), ('commerce_operational_membership')) AS required(role_name)
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = required.role_name)
 \gexec
 
@@ -32,6 +34,10 @@ ALTER ROLE commerce_operator LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICA
     PASSWORD :'operator_password';
 ALTER ROLE commerce_tenant_discovery NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE commerce_tenant_mutator NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_operational_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_operational_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_operational_identity NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_operational_membership NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 DO $$
 BEGIN
@@ -39,9 +45,19 @@ BEGIN
         SELECT 1 FROM pg_auth_members m JOIN pg_roles member ON member.oid = m.member
         JOIN pg_roles granted ON granted.oid = m.roleid
         WHERE member.rolname IN ('commerce_app', 'commerce_operator', 'commerce_tenant_discovery',
-                                 'commerce_tenant_mutator', 'commerce_migrator')
+                                 'commerce_tenant_mutator', 'commerce_migrator', 'commerce_operational_reader',
+                                 'commerce_operational_writer', 'commerce_operational_identity',
+                                 'commerce_operational_membership')
           AND NOT (member.rolname = 'commerce_migrator'
-                   AND granted.rolname IN ('commerce_tenant_discovery', 'commerce_tenant_mutator'))
+                   AND granted.rolname IN ('commerce_tenant_discovery', 'commerce_tenant_mutator',
+                                          'commerce_operational_reader', 'commerce_operational_writer',
+                                          'commerce_operational_identity', 'commerce_operational_membership'))
+    ) OR EXISTS (
+        SELECT 1 FROM pg_auth_members m JOIN pg_roles member ON member.oid = m.member
+        JOIN pg_roles granted ON granted.oid = m.roleid
+        WHERE granted.rolname IN ('commerce_operational_reader', 'commerce_operational_writer',
+                                  'commerce_operational_identity', 'commerce_operational_membership')
+          AND (member.rolname <> 'commerce_migrator' OR m.admin_option OR m.inherit_option OR NOT m.set_option)
     ) OR EXISTS (
         SELECT 1 FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid
         WHERE d.refclassid = 'pg_catalog.pg_authid'::regclass AND d.deptype = 'o'
@@ -55,6 +71,8 @@ $$;
 
 GRANT commerce_tenant_discovery, commerce_tenant_mutator TO commerce_migrator WITH INHERIT FALSE;
 GRANT commerce_tenant_discovery, commerce_tenant_mutator TO commerce_migrator WITH SET TRUE;
+GRANT commerce_operational_reader, commerce_operational_writer, commerce_operational_identity,
+    commerce_operational_membership TO commerce_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 SELECT format('GRANT CREATE ON DATABASE %I TO commerce_migrator', current_database())
 \gexec
 SELECT format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database())
