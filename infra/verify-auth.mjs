@@ -12,6 +12,8 @@ import { assertFreePort, testPorts } from './test-ports.mjs';
 const root = fileURLToPath(new URL('../', import.meta.url));
 const frontend = join(root, 'frontend');
 const local = process.argv.includes('--local');
+const rollbackJar = process.env.COMMERCE_ROLLBACK_BASELINE_JAR;
+if (local && rollbackJar) throw new Error('Rollback verification requires automated mode');
 const ports = testPorts();
 await Promise.all(Object.values(ports).map(assertFreePort));
 const fixture = mkdtempSync(join(tmpdir(), 'commerce-auth-'));
@@ -65,8 +67,8 @@ function run(command, args, extra = {}) {
   if (result.status !== 0) throw new Error(`${command} exited with status ${result.status}`);
 }
 
-function start(command, args, cwd = root) {
-  const child = spawn(command, args, { cwd, env, stdio: 'inherit' });
+function start(command, args, cwd = root, overrides = {}) {
+  const child = spawn(command, args, { cwd, env: { ...env, ...overrides }, stdio: 'inherit' });
   child.on('error', (error) => console.error(error.message));
   children.push(child);
   return child;
@@ -187,6 +189,33 @@ COMMIT;
   });
 }
 
+function cashRegisterBaseline() {
+  const result = spawnSync('docker', [...composeArgs, 'exec', '-T', 'postgres', 'psql',
+    '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'appuser', '-d', 'appdb', '-c',
+    `SELECT (SELECT count(*) FROM commerce.store_cash_register) || '/' ||
+      (SELECT count(*) FROM commerce.store_cash_register_audit) || '/' ||
+      (SELECT max(version) FROM public.flyway_schema_history WHERE success) || '/' ||
+      (SELECT encode(sha256(convert_to(string_agg(to_jsonb(r)::text, '' ORDER BY r.id), 'UTF8')), 'hex')
+         FROM commerce.store_cash_register r) || '/' ||
+      (SELECT encode(sha256(convert_to(string_agg(to_jsonb(a)::text, '' ORDER BY a.id), 'UTF8')), 'hex')
+         FROM commerce.store_cash_register_audit a);`,
+  ], { cwd: root, env, encoding: 'utf8' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error('Could not verify V7 rollback fixture');
+  return result.stdout.trim();
+}
+
+async function runBrowser(specs, report) {
+  const browser = start(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', ...specs],
+    frontend, report ? { PLAYWRIGHT_JUNIT_OUTPUT_FILE: report, COMMERCE_E2E_ROLLBACK: '1' } : {});
+  const code = await new Promise((resolve, reject) => {
+    browser.once('error', reject);
+    browser.once('exit', resolve);
+    interrupted.signal.addEventListener('abort', () => browser.kill(), { once: true });
+  });
+  if (code !== 0) throw new Error(`Authentication Playwright exited with status ${code}`);
+}
+
 try {
   const jar = join(fixture, 'commerce-saas.jar');
   copyFileSync(join(root, 'backend/target/commerce-saas.jar'), jar);
@@ -196,14 +225,16 @@ try {
   run('docker', [...composeArgs, 'up', '-d', '--wait', '--wait-timeout', '120']);
   provisionDatabase(composeArgs, root, env);
   await waitFor(`${issuer}/.well-known/openid-configuration`, async (url) => await status(url, ca) === 200);
-  const backend = start('java', [
+  const backendArgs = [
     `-Djavax.net.ssl.trustStore=${trustStore}`,
     `-Djavax.net.ssl.trustStorePassword=${env.AUTH_TRUSTSTORE_PASSWORD}`,
-    '-jar', jar,
-  ]);
-  await waitFor(`${backendOrigin}/api/health`, async (url) => (await fetch(url, {
+    '-jar',
+  ];
+  const healthy = async (url) => (await fetch(url, {
     signal: AbortSignal.timeout(1500),
-  })).ok, backend);
+  })).ok;
+  const backend = start('java', [...backendArgs, jar]);
+  await waitFor(`${backendOrigin}/api/health`, healthy, backend);
   seedTenants();
   const vite = start(process.execPath, [
     'node_modules/vite/bin/vite.js', '--port', String(ports.frontend), '--strictPort',
@@ -214,15 +245,19 @@ try {
     console.log(`Synthetic username: ${env.AUTH_E2E_USERNAME}. See the ephemeral realm fixture in ${fixture} for its password.`);
     await delay(2 ** 31 - 1, undefined, { signal: interrupted.signal });
   } else {
-    const browser = start(process.execPath, [
-      'node_modules/@playwright/test/cli.js', 'test', 'auth.spec.ts', 'tenancy.spec.ts',
-    ], frontend);
-    const code = await new Promise((resolve, reject) => {
-      browser.once('error', reject);
-      browser.once('exit', resolve);
-      interrupted.signal.addEventListener('abort', () => browser.kill(), { once: true });
-    });
-    if (code !== 0) throw new Error(`Authentication Playwright exited with status ${code}`);
+    await runBrowser(['auth.spec.ts', 'tenancy.spec.ts', 'cash-registers.spec.ts']);
+    if (rollbackJar) {
+      const before = cashRegisterBaseline();
+      if (!/^[1-9]\d*\/[1-9]\d*\/7\/[0-9a-f]{64}\/[0-9a-f]{64}$/.test(before)) {
+        throw new Error('AG-06 requires V7 and persisted cash register data');
+      }
+      await stop(backend);
+      const previous = start('java', [...backendArgs, rollbackJar]);
+      await waitFor(`${backendOrigin}/api/health`, healthy, previous);
+      await runBrowser(['auth.spec.ts'], join(frontend, 'test-results/e2e-rollback.xml'));
+      if (cashRegisterBaseline() !== before) throw new Error('AG-06 cash register data changed');
+      console.log(`AG-06 PASS: previous binary healthy, OIDC and operational access passed, V7 registers/events/version ${before.split('/').slice(0, 3).join('/')}, row digests preserved`);
+    }
   }
 } catch (error) {
   if (!interrupted.signal.aborted || !local) throw error;

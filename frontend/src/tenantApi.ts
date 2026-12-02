@@ -15,7 +15,7 @@ export class TenantError extends Error {
 }
 
 type Mutation = {
-  method: 'POST' | 'PUT' | 'DELETE'; csrfToken: string; body?: object; ifMatch?: string
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE'; csrfToken: string; body?: object; ifMatch?: string
 }
 
 export async function tenantResponse(path: string, signal: AbortSignal, mutation?: Mutation): Promise<Response> {
