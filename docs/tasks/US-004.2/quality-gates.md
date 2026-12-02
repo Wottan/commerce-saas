@@ -1,6 +1,6 @@
 # Quality Gates — US-004.2
 
-Nivel 3 local, 2 de diciembre de 2026. Windows, Java 21.0.11, Node 24.21.0, npm 11.19.0, Docker 29.6.2 y PostgreSQL 16.16. Rama `feat/commerce-saas-us-004-2` sobre `55fda6341a05d4eb35a681551c9a00d595683c69`. El [manifiesto](candidate.sha256) vincula los controles a los archivos exactos.
+Nivel 3 local, 2 de diciembre de 2026. Windows, Java 21.0.11, Node 24.21.0, npm 11.19.0, Docker 29.6.2 y PostgreSQL 16.16. Rama `feat/commerce-saas-us-004-2` sobre `55fda6341a05d4eb35a681551c9a00d595683c69`. El [manifiesto histórico](candidate.sha256) vincula los controles al candidato publicado. El [handoff de auditoría](audit-pr6.md) registra la validación focalizada del delta local y su propio inventario.
 
 | Control | Estado | Evidencia y alcance |
 | --- | --- | --- |
@@ -22,7 +22,7 @@ Nivel 3 local, 2 de diciembre de 2026. Windows, Java 21.0.11, Node 24.21.0, npm 
 | Imágenes de prueba | PASS reutilizado | Trivy 0.70.0, mismos digests de PostgreSQL y Keycloak, mismo perfil aislado y exposición de red. Se preserva el análisis de aplicabilidad de los avisos y las fechas de base del 1 de diciembre de 2026. [Evidencia por digest](../US-004/quality-gates.md) |
 | Imagen de aplicación | NOT APPLICABLE | El candidato produce un JAR y un build Vite. |
 | GitHub Actions local | PASS | Actionlint 1.7.7, exit 0 sobre `.github/workflows/bootstrap.yml`. |
-| CI remota del candidato | NOT RUN | Falta un SHA publicado y la autorización correspondiente. La CI del baseline tiene insumos distintos. |
+| CI remota del candidato publicado | PASS | [CI #46916262232](https://github.com/Wottan/commerce-saas/actions/runs/46916262232) sobre `0a310dd2461b9f2cb858a090e2a49f4ef4fa3f0c`. El delta local de auditoría requiere CI propia al publicarse. |
 | Secretos, alcance y espacios | PASS | Gitleaks 8.24.2 en los archivos del candidato y del handoff con redacción completa. `git diff --check` y comprobación explícita de archivos nuevos sin diagnósticos. El historial anterior conserva la evidencia del baseline. |
 | Datos sensibles en logs y artefactos | PASS | Revisión de la muestra de logs de Maven y verificadores y XML de pruebas. Cero coincidencias para JWT, valores Bearer y códigos de callback. Las denegaciones del módulo registran un código controlado. |
 | QA, seguridad y reviewer | PASS | QA independiente cotejó resultados ejecutados y criterios. Seguridad verificó SQL, HTTP, UI y el delta de V7 con huella `FD74F6EA`. Reviewer confirmó la huella completa del candidato y el delta de concurrencia. Sin hallazgos bloqueantes. |
@@ -36,7 +36,7 @@ Nivel 3 local, 2 de diciembre de 2026. Windows, Java 21.0.11, Node 24.21.0, npm 
 | AG-03 | PASS | `CashRegisterControllerTest` verificó bytes UTF-8 y precondiciones GET tras autorizar. Playwright confirmó nombre Unicode, fechas UTC con seis decimales, 304 con tag equivalente, nuevo cuerpo y ETag tras renombrar y 412 al reutilizar el tag anterior para PATCH. En GET, `If-Match` usa comparación fuerte y `If-None-Match` usa comparación débil, con `Cache-Control: no-store`. Se aplicó la semántica de cabeceras HTTP opcionales conservando el OpenAPI aprobado. [RFC 9110, sección 13](https://www.rfc-editor.org/rfc/rfc9110.html#section-13) |
 | AG-04 | PASS | MockMvc y Playwright enviaron UTF-8 mal formado y escapes JSON con sustitutos sin pareja. El código de error fue `INVALID_REQUEST`. MockMvc también comprobó que un par válido conserva el carácter suplementario. |
 | AG-05 | PASS | `cashRegisterConcurrentWritesMeasureTenantMutexAndPreserveOneChange` observó la espera en `pg_locks` y registró 31.402 µs en la suite completa y 38.929 µs en la petición del caso focal ampliado. Mediciones puntuales bajo contención deliberada del fixture local. |
-| AG-06 | PASS | JAR de US-004.1 compilado desde el archivo Git de `55fda6341a05d4eb35a681551c9a00d595683c69`. Salud, OIDC y acceso operativo funcionaron sobre V7. Se conservaron las huellas de una caja y tres eventos, además de la versión 7. La prueba verificó compatibilidad de binario con datos del fixture. |
+| AG-06 | PASS local | JAR de US-004.1 compilado desde el archivo Git de `55fda6341a05d4eb35a681551c9a00d595683c69`. Salud, OIDC y acceso operativo funcionaron sobre V7. Se conservaron las huellas de una caja y tres eventos, además de la versión 7. El workflow del PR comprobó el binario del candidato, sin habilitar `COMMERCE_ROLLBACK_BASELINE_JAR`. La regresión del binario anterior corresponde al fixture local. |
 
 ## Trazabilidad de aceptación
 

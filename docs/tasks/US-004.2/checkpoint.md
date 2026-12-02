@@ -3,7 +3,7 @@
 | Campo | Registro |
 | --- | --- |
 | Workflow e impacto | `enhance-product`. Nivel 2 para la historia, con revisión independiente de seguridad por cambios de permisos, RLS y migración. Nivel 3 antes de proponer integración. |
-| Fase y condición | `INTEGRATION / ACTIVE` durante la publicación autorizada. El gate posterior requiere auditoría independiente del PR. |
+| Fase y condición | `RELEASE_CANDIDATE / AWAITING_APPROVAL`. Delta local de auditoría del PR #6. |
 | Factory | Release estable v2.1.0, tag resuelto localmente a `f241d0970107b1da96cfe03ddec165818565f474`. El PR #5 incorporó el snapshot y las personalizaciones documentadas en [adopción estable](../../maintenance/factory-v2.1.md). |
 | Base local | `feat/commerce-saas-us-004-2` desde `main`, `55fda6341a05d4eb35a681551c9a00d595683c69`, igual a `origin/main` y al `main` consultado en GitHub. |
 | Dependencia | [PR #5](https://github.com/Wottan/commerce-saas/pull/5) integrado sobre `main`, squash `55fda6341a05d4eb35a681551c9a00d595683c69`. Head `d95835d9120c310e0e6e25d5044da8b012278d60` con [verify SUCCESS](https://github.com/Wottan/commerce-saas/actions/runs/46784740356/job/143131693339). El diff de backend, frontend, infra, workflow y OpenAPI de US-004.1 entre el head y el squash está vacío. Los estados de PR en borrador de los documentos históricos corresponden al handoff anterior. |
@@ -57,3 +57,23 @@ El caso focal ampliado pasó con ambas combinaciones y reviewer verificó el del
 ## Publicación autorizada
 
 La base exacta coincide con `main` local, `origin/main` y la consulta de `main` en GitHub. Se conserva el manifiesto del candidato y se registra la [evidencia de publicación](publication.md). Próxima acción: publicar el árbol verificado, comprobar la CI sobre el SHA resultante y detenerse para la auditoría independiente del PR.
+
+## Resultado de publicación
+
+Checkpoint local posterior al push. [PR #6 en borrador](https://github.com/Wottan/commerce-saas/pull/6), commit `0a310dd2461b9f2cb858a090e2a49f4ef4fa3f0c` y árbol `fb90315c1339ee04c434126c6a7f674dbfc39e62`. GitHub confirmó el mismo padre y los 24 archivos. Gitleaks 8.24.2 terminó con código 0 y cero hallazgos sobre los bytes exactos del índice.
+
+[CI #46916262232](https://github.com/Wottan/commerce-saas/actions/runs/46916262232) finalizó en `success` sobre el commit del PR. El artefacto `bootstrap-test-reports`, ID `15622704961`, tiene digest `sha256:6c96924fe7b8be12b0946346f552adf608fe50168e1d9e513469cbfc8e5f713e`. GitHub registró un aviso de deprecación de Node 20 en acciones heredadas. AG-06 conserva evidencia local.
+
+**Próxima acción.** Esperar la auditoría independiente del PR y la decisión humana posterior. Este registro local no forma parte del SHA verificado por CI.
+
+## Correcciones de auditoría del PR #6
+
+La decisión independiente es NO-GO temporal para merge sobre `0a310dd2461b9f2cb858a090e2a49f4ef4fa3f0c`, sin defectos altos o críticos confirmados. El árbol `fb90315c1339ee04c434126c6a7f674dbfc39e62` y su padre coinciden con el candidato auditado.
+
+La solicitud humana «US-004.2 — Correcciones de auditoría independiente del PR #6» autoriza únicamente el delta local H2-01 a H2-06. H2-01 autoriza OpenAPI 0.1.1 para documentar el comportamiento HTTP existente. La aprobación de 0.1.0 y su huella se conservan como evidencia histórica. El principal prepara el contrato y reconcilia evidencia. Database amplía las pruebas de PostgreSQL. La revisión será de solo lectura e independiente de los autores.
+
+**Próxima acción.** Validar Swagger Parser, ejecutar los casos de PostgreSQL afectados y escanear el delta definitivo. Si aparece un defecto real en código productivo, parar en el hallazgo y solicitar decisión. La publicación anterior y la CI #46916262232 conservan su propio SHA. Toda publicación del delta requiere autorización posterior.
+
+Swagger Parser validó OpenAPI 0.1.1. La comparación de Git limita el contrato al GET individual y la versión. Ejecutar los cuatro casos de PostgreSQL afectados en Testcontainers con el digest fijado y sin reempaquetar el JAR. Se conserva el registro de Failsafe previo antes del control focalizado.
+
+Maven Failsafe terminó con cuatro casos aprobados y cero fallos, errores u omisiones. El [handoff](audit-pr6.md) documenta los resultados H2-01 a H2-06, las limitaciones de los planes y el inventario del nuevo delta. Próxima acción: esperar autorización específica para publicar las correcciones y volver a verificar CI.

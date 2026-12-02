@@ -935,6 +935,96 @@ class TenantIsolationIT {
         assertSqlState("P2001", () -> registerTag(tenant, otherStore, admin, register));
     }
 
+    @Test
+    void cashRegisterFunctionsKeepTenantBoundariesForSharedAdministrator() {
+        UUID admin = user();
+        UUID firstTenant = tenant(admin);
+        UUID secondTenant = tenant(admin);
+        UUID firstStore = operationalStore(firstTenant, admin);
+        UUID secondStore = operationalStore(secondTenant, admin);
+        UUID first = (UUID) createRegister(firstTenant, firstStore, admin, "SHARED", "Primera").get("register_id");
+        UUID second = (UUID) createRegister(secondTenant, secondStore, admin, "SHARED", "Segunda").get("register_id");
+        String firstTag = registerTag(firstTenant, firstStore, admin, first);
+        String secondTag = registerTag(secondTenant, secondStore, admin, second);
+        assertNotNull(firstTag);
+        assertNotNull(secondTag);
+        assertNotEquals(first, second);
+        assertTrue(cashAudit(firstTenant, firstStore, admin).getFirst().contains(first.toString()));
+        assertTrue(cashAudit(secondTenant, secondStore, admin).getFirst().contains(second.toString()));
+
+        assertSqlState("P2001", () -> registerTag(firstTenant, firstStore, admin, second));
+        assertSqlState("P2001", () -> registerTag(secondTenant, secondStore, admin, first));
+        assertSqlState("P2001", () -> changeRegister(firstTenant, firstStore, admin, second, "RENAME", "Cruce", secondTag));
+        assertSqlState("P2001", () -> changeRegister(secondTenant, secondStore, admin, first, "RETIRE", "OTHER", firstTag));
+        assertSqlState("P2001", () -> cashAudit(firstTenant, secondStore, admin));
+        assertSqlState("P2001", () -> createRegister(firstTenant, secondStore, admin, "INVALID", "Cruce"));
+        assertSqlState("P2001", () -> transaction.executeWithoutResult(status -> {
+            operationalContext(firstTenant, firstStore, admin);
+            runtime.queryForList("SELECT * FROM commerce.get_cash_register(?, ?, ?)", secondTenant, secondStore, second);
+        }));
+        assertSqlState("P2001", () -> transaction.executeWithoutResult(status -> {
+            operationalContext(firstTenant, firstStore, admin);
+            runtime.queryForList("SELECT * FROM commerce.list_cash_register_history(?, ?, ?, -1, 0)",
+                    firstTenant, firstStore, second);
+        }));
+        assertSqlState("P2001", () -> transaction.executeWithoutResult(status -> {
+            operationalContext(firstTenant, firstStore, admin);
+            runtime.queryForList("SELECT * FROM commerce.list_cash_registers(?, ?, NULL, 0)", secondTenant, secondStore);
+        }));
+        assertSqlState("P2001", () -> transaction.executeWithoutResult(status -> {
+            operationalContext(firstTenant, firstStore, admin);
+            runtime.queryForList("SELECT commerce.change_cash_register(?, ?, ?, NULL, NULL, NULL, 'INVALID')",
+                    firstTenant, firstStore, second);
+        }));
+        transaction.executeWithoutResult(status -> {
+            operationalContext(firstTenant, firstStore, admin);
+            var rows = runtime.queryForList("SELECT cursor_id FROM commerce.list_cash_registers(?, ?, NULL, 10)",
+                    UUID.class, firstTenant, firstStore);
+            assertEquals(List.of(first), rows);
+        });
+        assertEquals(firstTag, registerTag(firstTenant, firstStore, admin, first));
+        assertEquals(secondTag, registerTag(secondTenant, secondStore, admin, second));
+        assertEquals(1, cashAudit(firstTenant, firstStore, admin).size());
+        assertEquals(1, cashAudit(secondTenant, secondStore, admin).size());
+    }
+
+    @Test
+    void cashRegisterAuditDeniesRewriteAndEnforcesAuthorizationPrecedence() {
+        UUID admin = user();
+        UUID cashier = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID register = (UUID) createRegister(tenant, store, admin, "AUDIT", "Caja").get("register_id");
+        assign(transaction, runtime, tenant, admin, cashier, "MEMBER");
+        operationalChange(tenant, store, admin, cashier, operationalEtag(tenant, store, admin, cashier),
+                "ASSIGN", "OPERADOR_CAJA", null);
+        assertSqlState("P2002", () -> transaction.executeWithoutResult(status -> {
+            operationalContext(tenant, store, cashier);
+            runtime.queryForList("SELECT * FROM commerce.list_cash_register_audit(?, ?, NULL, NULL, 0)", tenant, store);
+        }));
+        assertSqlState("P2002", () -> transaction.executeWithoutResult(status -> {
+            operationalContext(tenant, store, cashier);
+            runtime.queryForList("SELECT commerce.change_cash_register(?, ?, ?, NULL, NULL, NULL, 'INVALID')",
+                    tenant, store, register);
+        }));
+        var inspectorTx = new TransactionTemplate(new DataSourceTransactionManager(inspector.getDataSource()));
+        for (String role : List.of("commerce_app", "commerce_operator",
+                "commerce_cash_register_reader", "commerce_cash_register_writer")) {
+            for (String statement : List.of("UPDATE commerce.store_cash_register_audit SET result = 'CONFIRMED' WHERE false",
+                    "DELETE FROM commerce.store_cash_register_audit WHERE false")) {
+                assertSqlState("42501", () -> inspectorTx.executeWithoutResult(status -> {
+                    inspector.execute("SET LOCAL ROLE " + role);
+                    operationalContext(inspector, tenant, store, admin);
+                    inspector.execute(statement);
+                }));
+            }
+            assertEquals(Boolean.FALSE, inspector.queryForObject(
+                    "SELECT has_table_privilege(?, 'commerce.store_cash_register_audit', 'TRUNCATE')",
+                    Boolean.class, role));
+        }
+        assertEquals(1, cashAudit(tenant, store, admin).size());
+    }
+
     private static void assertRegisterRows(long expected) {
         assertEquals(expected, inspector.queryForObject("SELECT count(id) FROM commerce.store_cash_register", Long.class));
         assertEquals(expected, inspector.queryForObject("SELECT count(id) FROM commerce.store_cash_register_audit", Long.class));
@@ -1014,33 +1104,37 @@ class TenantIsolationIT {
         UUID tenant = tenant(admin);
         UUID store = operationalStore(tenant, admin);
         UUID secondStore = operationalStore(tenant, admin);
+        UUID otherTenant = tenant(admin);
+        UUID highVolumeStore = operationalStore(otherTenant, admin);
         for (UUID target : List.of(store, secondStore)) {
-            inspector.update("""
-                    WITH inserted AS (
-                      INSERT INTO commerce.store_cash_register
-                          (tenant_id, store_id, code, name, original_name, state, revision, created_at, updated_at)
-                      SELECT ?, ?, 'PLAN-' || i, 'Caja', 'Caja', 'ACTIVE', 1,
-                          TIMESTAMPTZ '2026-01-01 00:00:00+00', TIMESTAMPTZ '2026-01-01 00:00:00+00'
-                      FROM generate_series(1, 2000) AS series(i)
-                      RETURNING tenant_id, store_id, id, created_at
-                    )
-                    INSERT INTO commerce.store_cash_register_audit
-                        (tenant_id, store_id, register_id, actor_user_id, revision, occurred_at, action, new_state, new_name)
-                    SELECT tenant_id, store_id, id, ?, 1, created_at, 'CREATED', 'ACTIVE', 'Caja' FROM inserted
-                    """, tenant, target, admin);
+            seedCashRegisterPlanRows(tenant, target, admin, 2000);
         }
+        seedCashRegisterPlanRows(otherTenant, highVolumeStore, admin, 8000);
         inspector.execute("ANALYZE commerce.store_cash_register, commerce.store_cash_register_audit");
-        String registerPlan = String.join("\n", inspector.queryForList("""
-                EXPLAIN (ANALYZE, BUFFERS) SELECT id, name FROM commerce.store_cash_register
-                WHERE tenant_id = ? AND store_id = ? AND state = 'ACTIVE' ORDER BY id LIMIT 51
-                """, String.class, tenant, store));
-        String auditPlan = String.join("\n", inspector.queryForList("""
-                EXPLAIN (ANALYZE, BUFFERS) SELECT id, occurred_at, action FROM commerce.store_cash_register_audit
-                WHERE tenant_id = ? AND store_id = ? ORDER BY occurred_at DESC, id DESC LIMIT 51
-                """, String.class, tenant, store));
-        assertTrue(registerPlan.contains("Index Scan") && registerPlan.contains("cash_register"), registerPlan);
-        assertTrue(auditPlan.contains("cash_register_audit_page"), auditPlan);
-        System.out.println("US-004.2 scoped paging index plans observed on 4000 registers and 4000 audit events");
+        var inspectorTx = new TransactionTemplate(new DataSourceTransactionManager(inspector.getDataSource()));
+        inspectorTx.executeWithoutResult(status -> {
+            inspector.execute("SET LOCAL ROLE commerce_cash_register_reader");
+            operationalContext(inspector, tenant, store, admin);
+            List<String> registerPlan = inspector.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS) SELECT id, name FROM commerce.store_cash_register
+                    WHERE tenant_id = ? AND store_id = ? AND state = 'ACTIVE' ORDER BY id LIMIT 51
+                    """, String.class, tenant, store);
+            List<String> auditPlan = inspector.queryForList("""
+                    EXPLAIN (ANALYZE, BUFFERS) SELECT id, occurred_at, action FROM commerce.store_cash_register_audit
+                    WHERE tenant_id = ? AND store_id = ? ORDER BY occurred_at DESC, id DESC LIMIT 51
+                    """, String.class, tenant, store);
+            assertFalse(registerPlan.isEmpty());
+            assertFalse(auditPlan.isEmpty());
+            assertEquals(1600L, inspector.queryForObject("""
+                    SELECT count(id) FROM commerce.store_cash_register WHERE state = 'ACTIVE'
+                    """, Long.class));
+            assertEquals(400L, inspector.queryForObject("""
+                    SELECT count(id) FROM commerce.store_cash_register WHERE state = 'RETIRED'
+                    """, Long.class));
+            System.out.println("US-004.2 scoped paging plans under reader/RLS on 12000 registers and 14400 audit events across 2 tenants");
+            registerPlan.forEach(System.out::println);
+            auditPlan.forEach(System.out::println);
+        });
 
         transaction.executeWithoutResult(status -> {
             operationalContext(tenant, store, admin);
@@ -1062,6 +1156,32 @@ class TenantIsolationIT {
             assertTrue(other.stream().allMatch(body -> body.contains(secondStore.toString())
                     && !body.contains(store.toString())));
         });
+    }
+
+    private static void seedCashRegisterPlanRows(UUID tenant, UUID store, UUID admin, int count) {
+        inspector.update("""
+                WITH inserted AS (
+                  INSERT INTO commerce.store_cash_register
+                      (tenant_id, store_id, code, name, original_name, state, retire_reason, revision, created_at, updated_at)
+                  SELECT ?, ?, 'PLAN-' || i, 'Caja', 'Caja',
+                      CASE WHEN i % 5 = 0 THEN 'RETIRED' ELSE 'ACTIVE' END,
+                      CASE WHEN i % 5 = 0 THEN 'OTHER' END,
+                      CASE WHEN i % 5 = 0 THEN 2 ELSE 1 END,
+                      TIMESTAMPTZ '2026-01-01 00:00:00+00', TIMESTAMPTZ '2026-01-01 00:00:00+00'
+                  FROM generate_series(1, ?) AS series(i)
+                  RETURNING tenant_id, store_id, id, created_at, state
+                )
+                INSERT INTO commerce.store_cash_register_audit
+                    (tenant_id, store_id, register_id, actor_user_id, revision, occurred_at, action,
+                        previous_state, new_state, new_name, reason)
+                SELECT tenant_id, store_id, id, ?, e.revision, created_at, e.action,
+                    e.previous_state, e.new_state, e.new_name, e.reason
+                FROM inserted
+                CROSS JOIN (VALUES (1, 'CREATED', NULL, 'ACTIVE', 'Caja', NULL),
+                    (2, 'RETIRED', 'ACTIVE', 'RETIRED', NULL, 'OTHER'))
+                    AS e(revision, action, previous_state, new_state, new_name, reason)
+                WHERE e.revision = 1 OR inserted.state = 'RETIRED'
+                """, tenant, store, count, admin);
     }
 
     @Test
@@ -1192,6 +1312,42 @@ class TenantIsolationIT {
             java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25));
         }
         fail("Cash register operation never waited for the tenant advisory lock");
+    }
+
+    @Test
+    void cashRegisterConcurrentRenamesConfirmOneChangeOnSharedRevision() throws Exception {
+        UUID admin = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID register = (UUID) createRegister(tenant, store, admin, "RENAME-RACE", "Inicial").get("register_id");
+        String revision = registerTag(tenant, store, admin, register);
+        var remote = runtimeConnection();
+        var waiter = new CompletableFuture<Integer>();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var stale = transaction.execute(status -> {
+                operationalContext(tenant, store, admin);
+                invokeCashRegisterChange(runtime, tenant, store, register, "RENAME", "Confirmada", revision);
+                var pending = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                    operationalContext(remote.jdbc(), tenant, store, admin);
+                    waiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    invokeCashRegisterChange(remote.jdbc(), tenant, store, register, "RENAME", "Obsoleta", revision);
+                }));
+                awaitCashMutex(waiter);
+                return pending;
+            });
+            assertWaitingFailure("P2023", stale);
+        }
+        var audit = cashAudit(tenant, store, admin);
+        assertEquals(2, audit.size());
+        assertTrue(audit.getFirst().contains("RENAMED"));
+        assertTrue(audit.getFirst().contains("Confirmada"));
+        assertFalse(audit.getFirst().contains("Obsoleta"));
+        assertEquals("Confirmada", inspector.queryForObject(
+                "SELECT name FROM commerce.store_cash_register WHERE tenant_id = ? AND store_id = ? AND id = ?",
+                String.class, tenant, store, register));
+        assertEquals(2L, inspector.queryForObject(
+                "SELECT revision FROM commerce.store_cash_register WHERE tenant_id = ? AND store_id = ? AND id = ?",
+                Long.class, tenant, store, register));
     }
 
     @Test

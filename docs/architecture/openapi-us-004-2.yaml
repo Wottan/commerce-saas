@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Commerce SaaS — Cajas por sucursal
-  version: 0.1.0
+  version: 0.1.1
   description: Propuesta US-004.2 pendiente de aprobación técnica.
 security:
   - SessionCookie: []
@@ -66,10 +66,19 @@ paths:
       - $ref: '#/components/parameters/RegisterId'
     get:
       operationId: getStoreCashRegister
-      description: ADMIN y responsable obtienen ETag de edición. OPERADOR_CAJA solo puede consultar cajas activas y no recibe ETag.
+      description: >-
+        ADMIN y responsable obtienen ETag de edición. OPERADOR_CAJA solo puede consultar cajas activas y no recibe ETag.
+        Identidad, permisos y visibilidad de la caja se verifican antes de evaluar cualquier precondición.
+        Tras esa comprobación, se evalúa If-Match primero. Si falla devuelve 412.
+        Si If-None-Match coincide devuelve 304. Sin una precondición que impida transferir el cuerpo, devuelve 200.
+      parameters:
+        - $ref: '#/components/parameters/GetIfMatch'
+        - $ref: '#/components/parameters/GetIfNoneMatch'
       responses:
         '200':
           $ref: '#/components/responses/RegisterDetail'
+        '304':
+          $ref: '#/components/responses/RegisterNotModified'
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -78,6 +87,8 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/RegisterReadPreconditionFailed'
         '503':
           $ref: '#/components/responses/Unavailable'
     patch:
@@ -222,6 +233,22 @@ components:
         minLength: 2
         maxLength: 256
         pattern: '^"[!#-~]*"$'
+    GetIfMatch:
+      name: If-Match
+      in: header
+      description: >-
+        Lista de etiquetas o comodín *. Usa comparación fuerte.
+        El comodín coincide con una caja visible aunque su representación no tenga ETag.
+      schema:
+        type: string
+    GetIfNoneMatch:
+      name: If-None-Match
+      in: header
+      description: >-
+        Lista de etiquetas o comodín *. Usa comparación débil.
+        El comodín coincide con una caja visible aunque su representación no tenga ETag.
+      schema:
+        type: string
   headers:
     NoStore:
       schema:
@@ -277,6 +304,20 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/Register'
+    RegisterNotModified:
+      description: If-None-Match coincide con la representación visible. Respuesta sin cuerpo.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        ETag:
+          $ref: '#/components/headers/EditTag'
+    RegisterReadPreconditionFailed:
+      description: If-Match no coincide con la representación visible. Respuesta sin cuerpo.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        ETag:
+          $ref: '#/components/headers/EditTag'
     Changed:
       description: Cambio confirmado o resultado equivalente con precondición vigente.
       headers:

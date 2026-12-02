@@ -23,3 +23,9 @@ El commit comprende los 19 archivos cubiertos por el manifiesto y cinco archivos
 | `e2e-rollback.xml` | `1C1C6285BE93A21E5E3ED96D8CB08C7407F8FF6100BAD175AF02969A2E6ADA00` |
 
 El SHA publicado y la ejecución de CI se vinculan en el PR borrador. El gate de integración queda reservado a la auditoría independiente.
+
+## Resultado del candidato publicado
+
+[PR #6 en borrador](https://github.com/Wottan/commerce-saas/pull/6), HEAD `0a310dd2461b9f2cb858a090e2a49f4ef4fa3f0c`, árbol `fb90315c1339ee04c434126c6a7f674dbfc39e62`. [CI #46916262232](https://github.com/Wottan/commerce-saas/actions/runs/46916262232) concluyó en `success` sobre ese HEAD. El artefacto `bootstrap-test-reports` tiene ID `15622704961` y digest `sha256:6c96924fe7b8be12b0946346f552adf608fe50168e1d9e513469cbfc8e5f713e`. Gitleaks 8.24.2 registró cero hallazgos sobre los 24 archivos publicados.
+
+AG-06 se ejecutó localmente con el JAR anterior y el perfil de reversión. El workflow del PR ejecutó la regresión de navegador del candidato y no habilitó ese perfil. La deprecación de Node.js 20 observada en acciones heredadas queda registrada para mantenimiento futuro del workflow. La auditoría posterior emitió NO-GO temporal para merge sobre este SHA. Las correcciones locales se documentan en el [handoff de auditoría](audit-pr6.md).
