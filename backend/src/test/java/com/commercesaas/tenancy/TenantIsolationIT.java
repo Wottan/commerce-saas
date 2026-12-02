@@ -87,9 +87,7 @@ class TenantIsolationIT {
         var before = v5Snapshot(legacyTenant, legacySibling);
         assertEquals(List.of(2, 2, 4, 6), before.stream().map(List::size).toList());
 
-        var flyway = Flyway.configure().dataSource(migrator).load();
-        assertEquals(1, flyway.migrate().migrationsExecuted);
-        assertEquals(0, flyway.migrate().migrationsExecuted);
+        assertEquals(1, Flyway.configure().dataSource(migrator).target("6").load().migrate().migrationsExecuted);
         assertEquals(before, v5Snapshot(legacyTenant, legacySibling));
         assertEquals("ADMIN", operationalRole(legacyTenant, legacyStore, existing));
         assertEquals("ADMIN", operationalRole(legacySibling, legacyOtherStore, legacyMember));
@@ -110,6 +108,19 @@ class TenantIsolationIT {
                 SELECT attribute_bytes FROM commerce.spring_session_attributes
                 WHERE session_primary_id = ? AND attribute_name = 'preexisting'
                 """, byte[].class, session));
+
+        operationalChange(legacyTenant, legacyStore, existing, legacyMember,
+                operationalEtag(legacyTenant, legacyStore, existing, legacyMember),
+                "ASSIGN", "RESPONSABLE_SUCURSAL", null);
+        String v6Tag = operationalEtag(legacyTenant, legacyStore, existing, legacyMember);
+        var v6Audit = inspector.queryForList("SELECT * FROM commerce.store_operational_audit ORDER BY id");
+        var flyway = Flyway.configure().dataSource(migrator).load();
+        assertEquals(1, flyway.migrate().migrationsExecuted);
+        assertEquals(0, flyway.migrate().migrationsExecuted);
+        assertEquals(before, v5Snapshot(legacyTenant, legacySibling));
+        assertEquals(v6Tag, operationalEtag(legacyTenant, legacyStore, existing, legacyMember));
+        assertEquals(v6Audit, inspector.queryForList("SELECT * FROM commerce.store_operational_audit ORDER BY id"));
+        assertEquals("RESPONSABLE_SUCURSAL", operationalRole(legacyTenant, legacyStore, legacyMember));
     }
 
     private static List<List<Map<String, Object>>> v5Snapshot(UUID first, UUID second) {
@@ -791,6 +802,573 @@ class TenantIsolationIT {
                 SELECT count(*) FROM commerce.store_operational_audit WHERE tenant_id = ? AND store_id = ?
                 """, Long.class, tenant, store));
     }
+
+    @Test
+    void cashRegisterEffectivePrivilegeMatrixUsesSeparateOwnersAndScopedPolicies() {
+        assertEquals(List.of("commerce_migrator", "commerce_migrator"), inspector.queryForList("""
+                SELECT pg_get_userbyid(relowner) FROM pg_class
+                WHERE oid IN ('commerce.store_cash_register'::regclass, 'commerce.store_cash_register_audit'::regclass)
+                  AND relrowsecurity AND relforcerowsecurity ORDER BY relname
+                """, String.class));
+        assertEquals(List.of("commerce_cash_register_writer", "commerce_cash_register_writer",
+                "commerce_cash_register_reader", "commerce_cash_register_reader", "commerce_cash_register_reader",
+                "commerce_cash_register_reader"), inspector.queryForList("""
+                SELECT pg_get_userbyid(proowner) FROM pg_proc
+                WHERE pronamespace = 'commerce'::regnamespace AND prosecdef AND proname IN (
+                    'get_cash_register', 'list_cash_registers', 'list_cash_register_history',
+                    'list_cash_register_audit', 'create_cash_register', 'change_cash_register')
+                ORDER BY proname
+                """, String.class));
+        assertEquals(List.of("cash_register_audit_insert", "cash_register_audit_select",
+                "cash_register_insert", "cash_register_select", "cash_register_update"),
+                inspector.queryForList("""
+                        SELECT policyname FROM pg_policies WHERE schemaname = 'commerce'
+                          AND tablename IN ('store_cash_register', 'store_cash_register_audit') ORDER BY policyname
+                        """, String.class));
+
+        for (String role : List.of("commerce_cash_register_reader", "commerce_cash_register_writer")) {
+            assertTrue(inspector.queryForObject("""
+                    SELECT pg_has_role('commerce_migrator', ?, 'SET')
+                       AND NOT pg_has_role('commerce_migrator', ?, 'USAGE')
+                       AND NOT pg_has_role('commerce_app', ?, 'SET')
+                       AND NOT pg_has_role('commerce_operator', ?, 'SET')
+                    """, Boolean.class, role, role, role, role));
+            assertTrue(inspector.queryForObject("""
+                    SELECT has_function_privilege(?, 'commerce.get_operational_access(uuid,uuid)', 'EXECUTE')
+                       AND has_function_privilege(?, 'commerce.context_uuid(text)', 'EXECUTE')
+                       AND NOT has_function_privilege(?, 'commerce.require_operational_tenant(uuid,uuid,boolean)', 'EXECUTE')
+                       AND NOT has_schema_privilege(?, 'commerce', 'CREATE')
+                       AND NOT has_table_privilege(?, 'commerce.store_cash_register', 'DELETE,TRUNCATE')
+                       AND NOT has_any_column_privilege(?, 'commerce.store_cash_register_audit', 'UPDATE')
+                    """, Boolean.class, role, role, role, role, role, role));
+        }
+        assertTrue(inspector.queryForObject("""
+                SELECT has_column_privilege('commerce_cash_register_reader',
+                    'commerce.store_cash_register_audit','actor_user_id','SELECT')
+                  AND NOT has_any_column_privilege('commerce_cash_register_reader',
+                    'commerce.store_cash_register','UPDATE')
+                  AND NOT has_any_column_privilege('commerce_cash_register_writer',
+                    'commerce.store_cash_register_audit','SELECT')
+                  AND NOT has_function_privilege('commerce_cash_register_writer',
+                    'commerce.list_cash_register_audit(uuid,uuid,timestamptz,uuid,integer)','EXECUTE')
+                  AND has_column_privilege('commerce_cash_register_writer','commerce.store_cash_register','name','UPDATE')
+                  AND NOT has_column_privilege('commerce_cash_register_writer','commerce.store_cash_register','code','UPDATE')
+                """, Boolean.class));
+    }
+
+    @Test
+    void cashRegisterRlsRejectsDirectDmlCrossedKeysAndStaleConnectionContext() {
+        UUID admin = user();
+        UUID otherActor = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID otherStore = operationalStore(tenant, admin);
+        UUID foreignStore = operationalStore(tenant(otherActor), otherActor);
+        UUID register = (UUID) createRegister(tenant, store, admin, "RLS", "Caja").get("register_id");
+        String registerInsert = """
+                INSERT INTO commerce.store_cash_register
+                    (tenant_id, store_id, code, name, original_name, state, revision, created_at, updated_at)
+                VALUES (?, ?, 'FOREIGN', 'Caja', 'Caja', 'ACTIVE', 1, now(), now())
+                """;
+        String eventInsert = """
+                INSERT INTO commerce.store_cash_register_audit
+                    (tenant_id, store_id, register_id, actor_user_id, revision,
+                        occurred_at, action, previous_state, new_state, previous_name, new_name)
+                VALUES (?, ?, ?, ?, 2, now(), 'RENAMED', 'ACTIVE', 'ACTIVE', 'Caja', 'Nueva')
+                """;
+
+        for (JdbcTemplate direct : List.of(runtime, operator)) {
+            for (String role : List.of("reader", "writer")) {
+                assertSqlState("42501", () -> direct.execute("SET ROLE commerce_cash_register_" + role));
+            }
+            assertSqlState("42501", () -> direct.update(registerInsert, tenant, store));
+            assertSqlState("42501", () -> direct.queryForList("SELECT id FROM commerce.store_cash_register"));
+            assertSqlState("42501", () -> direct.update("UPDATE commerce.store_cash_register SET name = 'Direct'"));
+            assertSqlState("42501", () -> direct.update("DELETE FROM commerce.store_cash_register"));
+            assertSqlState("42501", () -> direct.update(eventInsert, tenant, store, register, admin));
+            assertSqlState("42501", () -> direct.queryForList("SELECT id FROM commerce.store_cash_register_audit"));
+            assertSqlState("42501", () -> direct.queryForList(
+                    "SELECT commerce.lock_cash_register_write(?, ?)", tenant, store));
+        }
+        assertSqlState("42501", () -> operator.queryForList(
+                "SELECT * FROM commerce.get_cash_register(?, ?, ?)", tenant, store, register));
+        assertSqlState("23503", () -> inspector.update(registerInsert, tenant, foreignStore));
+        assertSqlState("23503", () -> inspector.update(eventInsert, tenant, otherStore, register, admin));
+
+        var inspectorTx = new TransactionTemplate(new DataSourceTransactionManager(inspector.getDataSource()));
+        inspectorTx.executeWithoutResult(status -> {
+            inspector.execute("SET LOCAL ROLE commerce_cash_register_reader");
+            assertRegisterRows(0L);
+            operationalContext(inspector, tenant, store, admin);
+            assertRegisterRows(1L);
+            operationalContext(inspector, tenant, otherStore, admin);
+            assertRegisterRows(0L);
+            operationalContext(inspector, tenant, store, admin);
+            inspector.queryForObject("SELECT set_config('commerce.actor_id', 'invalid', true)", String.class);
+            assertRegisterRows(0L);
+        });
+        assertSqlState("42501", () -> inspectorTx.executeWithoutResult(status -> {
+            inspector.execute("SET LOCAL ROLE commerce_cash_register_writer");
+            operationalContext(inspector, tenant, otherStore, admin);
+            inspector.update(registerInsert, tenant, store);
+        }));
+        assertSqlState("42501", () -> inspectorTx.executeWithoutResult(status -> {
+            inspector.execute("SET LOCAL ROLE commerce_cash_register_writer");
+            operationalContext(inspector, tenant, store, admin);
+            inspector.update(eventInsert, tenant, store, register, otherActor);
+        }));
+
+        Integer pid = runtime.queryForObject("SELECT pg_backend_pid()", Integer.class);
+        assertNotNull(registerTag(tenant, store, admin, register));
+        assertEquals(pid, runtime.queryForObject("SELECT pg_backend_pid()", Integer.class));
+        assertSqlState("P2010", () -> runtime.queryForList(
+                "SELECT * FROM commerce.get_cash_register(?, ?, ?)", tenant, store, register));
+        transaction.executeWithoutResult(status -> {
+            operationalContext(tenant, store, admin);
+            assertEquals(1, runtime.queryForList(
+                    "SELECT * FROM commerce.list_cash_registers(?, ?, NULL, 10)", tenant, store).size());
+            status.setRollbackOnly();
+        });
+        assertEquals(pid, runtime.queryForObject("SELECT pg_backend_pid()", Integer.class));
+        assertSqlState("P2010", () -> runtime.queryForList(
+                "SELECT * FROM commerce.list_cash_registers(?, ?, NULL, 10)", tenant, store));
+        assertSqlState("P2001", () -> registerTag(tenant, otherStore, admin, register));
+    }
+
+    private static void assertRegisterRows(long expected) {
+        assertEquals(expected, inspector.queryForObject("SELECT count(id) FROM commerce.store_cash_register", Long.class));
+        assertEquals(expected, inspector.queryForObject("SELECT count(id) FROM commerce.store_cash_register_audit", Long.class));
+    }
+
+    @Test
+    void cashRegisterLifecycleKeepsCodeNameAtCreationAndAuditProjections() {
+        UUID admin = user();
+        UUID manager = user();
+        UUID cashier = user();
+        UUID member = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID otherStore = operationalStore(tenant, admin);
+        for (UUID target : List.of(manager, cashier, member)) {
+            assign(transaction, runtime, tenant, admin, target, "MEMBER");
+        }
+        operationalChange(tenant, store, admin, manager, operationalEtag(tenant, store, admin, manager),
+                "ASSIGN", "RESPONSABLE_SUCURSAL", null);
+        operationalChange(tenant, store, admin, cashier, operationalEtag(tenant, store, admin, cashier),
+                "ASSIGN", "OPERADOR_CAJA", null);
+        var creation = createRegister(tenant, store, manager, " a-1 ", " Caja \uD83D\uDCB6 ");
+        UUID register = (UUID) creation.get("register_id");
+        assertEquals(true, creation.get("created"));
+        assertEquals(true, createRegister(tenant, store, admin, "B-2", "Segunda").get("created"));
+        assertEquals(true, createRegister(tenant, otherStore, admin, "A-1", "Otra").get("created"));
+        assertNull(registerTag(tenant, store, cashier, register));
+        assertSqlState("P2001", () -> registerTag(tenant, store, member, register));
+        assertSqlState("P2002", () -> createRegister(tenant, store, cashier, "OTHER", "No"));
+        assertSqlState("P2001", () -> createRegister(tenant, otherStore, manager, "OTHER", "No"));
+        assertSqlState("P2022", () -> createRegister(tenant, store, manager, "A-1", "Otro"));
+
+        String original = registerTag(tenant, store, manager, register);
+        changeRegister(tenant, store, manager, register, "RENAME", " Caja central ", original);
+        assertSqlState("P2023", () -> changeRegister(tenant, store, manager, register, "RETIRE", "OTHER", original));
+        var replay = createRegister(tenant, store, manager, "A-1", "Caja \uD83D\uDCB6");
+        assertEquals(false, replay.get("created"));
+        assertEquals(register, replay.get("register_id"));
+        assertTrue(replay.get("body").toString().contains("Caja central"));
+
+        String renamed = registerTag(tenant, store, manager, register);
+        changeRegister(tenant, store, manager, register, "RENAME", "Caja central", renamed);
+        changeRegister(tenant, store, manager, register, "RETIRE", "REPLACEMENT", renamed);
+        assertSqlState("P2023", () -> changeRegister(tenant, store, manager, register, "RETIRE", "REPLACEMENT", renamed));
+        String retired = registerTag(tenant, store, manager, register);
+        changeRegister(tenant, store, manager, register, "RETIRE", "REPLACEMENT", retired);
+        assertSqlState("P2027", () -> changeRegister(tenant, store, manager, register, "RETIRE", "OTHER", retired));
+        assertSqlState("P2026", () -> changeRegister(tenant, store, manager, register, "RENAME", "Nueva", retired));
+        assertSqlState("P2022", () -> createRegister(tenant, store, manager, "A-1", "Caja \uD83D\uDCB6"));
+        assertSqlState("P2001", () -> registerTag(tenant, store, cashier, register));
+
+        transaction.executeWithoutResult(status -> {
+            operationalContext(tenant, store, manager);
+            var first = runtime.queryForList("""
+                    SELECT body, cursor_revision FROM commerce.list_cash_register_history(?, ?, ?, NULL, 1)
+                    """, tenant, store, register);
+            assertEquals(2, first.size());
+            assertTrue(first.getFirst().get("body").toString().contains("RETIRED"));
+            assertFalse(first.getFirst().get("body").toString().contains("REPLACEMENT"));
+            assertFalse(first.getFirst().get("body").toString().contains(manager.toString()));
+            var next = runtime.queryForList("""
+                    SELECT body FROM commerce.list_cash_register_history(?, ?, ?, ?, 1)
+                    """, String.class, tenant, store, register, first.getFirst().get("cursor_revision"));
+            assertEquals(1, next.size());
+            assertTrue(next.getFirst().contains("CREATED"));
+        });
+        assertSqlState("P2002", () -> cashAudit(tenant, store, manager));
+        assertSqlState("P2002", () -> cashAudit(tenant, store, cashier));
+        assertEquals(4, cashAudit(tenant, store, admin).size());
+        assertTrue(cashAudit(tenant, store, admin).getFirst().contains(manager.toString()));
+        assertTrue(cashAudit(tenant, store, admin).getFirst().contains("REPLACEMENT"));
+    }
+
+    @Test
+    void cashRegisterPaginationUsesScopedIndexesAndBreaksAuditTimestampTies() {
+        UUID admin = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID secondStore = operationalStore(tenant, admin);
+        for (UUID target : List.of(store, secondStore)) {
+            inspector.update("""
+                    WITH inserted AS (
+                      INSERT INTO commerce.store_cash_register
+                          (tenant_id, store_id, code, name, original_name, state, revision, created_at, updated_at)
+                      SELECT ?, ?, 'PLAN-' || i, 'Caja', 'Caja', 'ACTIVE', 1,
+                          TIMESTAMPTZ '2026-01-01 00:00:00+00', TIMESTAMPTZ '2026-01-01 00:00:00+00'
+                      FROM generate_series(1, 2000) AS series(i)
+                      RETURNING tenant_id, store_id, id, created_at
+                    )
+                    INSERT INTO commerce.store_cash_register_audit
+                        (tenant_id, store_id, register_id, actor_user_id, revision, occurred_at, action, new_state, new_name)
+                    SELECT tenant_id, store_id, id, ?, 1, created_at, 'CREATED', 'ACTIVE', 'Caja' FROM inserted
+                    """, tenant, target, admin);
+        }
+        inspector.execute("ANALYZE commerce.store_cash_register, commerce.store_cash_register_audit");
+        String registerPlan = String.join("\n", inspector.queryForList("""
+                EXPLAIN (ANALYZE, BUFFERS) SELECT id, name FROM commerce.store_cash_register
+                WHERE tenant_id = ? AND store_id = ? AND state = 'ACTIVE' ORDER BY id LIMIT 51
+                """, String.class, tenant, store));
+        String auditPlan = String.join("\n", inspector.queryForList("""
+                EXPLAIN (ANALYZE, BUFFERS) SELECT id, occurred_at, action FROM commerce.store_cash_register_audit
+                WHERE tenant_id = ? AND store_id = ? ORDER BY occurred_at DESC, id DESC LIMIT 51
+                """, String.class, tenant, store));
+        assertTrue(registerPlan.contains("Index Scan") && registerPlan.contains("cash_register"), registerPlan);
+        assertTrue(auditPlan.contains("cash_register_audit_page"), auditPlan);
+        System.out.println("US-004.2 scoped paging index plans observed on 4000 registers and 4000 audit events");
+
+        transaction.executeWithoutResult(status -> {
+            operationalContext(tenant, store, admin);
+            var first = runtime.queryForList("""
+                    SELECT body, cursor_time, cursor_id FROM commerce.list_cash_register_audit(?, ?, NULL, NULL, 1)
+                    """, tenant, store);
+            assertEquals(2, first.size());
+            assertEquals(first.get(0).get("cursor_time"), first.get(1).get("cursor_time"));
+            var position = first.getFirst();
+            var next = runtime.queryForList("""
+                    SELECT cursor_id FROM commerce.list_cash_register_audit(?, ?, ?, ?, 1)
+                    """, UUID.class, tenant, store, position.get("cursor_time"), position.get("cursor_id"));
+            assertEquals(first.get(1).get("cursor_id"), next.getFirst());
+            operationalContext(tenant, secondStore, admin);
+            var other = runtime.queryForList("""
+                    SELECT body FROM commerce.list_cash_register_audit(?, ?, ?, ?, 1)
+                    """, String.class, tenant, secondStore, position.get("cursor_time"), position.get("cursor_id"));
+            assertFalse(other.isEmpty());
+            assertTrue(other.stream().allMatch(body -> body.contains(secondStore.toString())
+                    && !body.contains(store.toString())));
+        });
+    }
+
+    @Test
+    void cashRegisterChangesRollbackWheneverTheirAuditCannotPersist() {
+        UUID admin = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID register = (UUID) createRegister(tenant, store, admin, "A", "Original").get("register_id");
+        String tag = registerTag(tenant, store, admin, register);
+        for (String reject : List.of("CREATED", "RENAMED", "RETIRED")) {
+            inspector.execute("""
+                    ALTER TABLE commerce.store_cash_register_audit ADD CONSTRAINT test_reject_register_audit
+                    CHECK (tenant_id <> '%s'::uuid OR action <> '%s') NOT VALID
+                    """.formatted(tenant, reject));
+            try {
+                if (reject.equals("CREATED")) {
+                    assertSqlState("23514", () -> createRegister(tenant, store, admin, "B", "Nueva"));
+                } else {
+                    String action = reject.equals("RENAMED") ? "RENAME" : "RETIRE";
+                    String value = action.equals("RENAME") ? "Nueva" : "REPLACEMENT";
+                    assertSqlState("23514", () -> changeRegister(tenant, store, admin, register, action, value, tag));
+                }
+                assertEquals(tag, registerTag(tenant, store, admin, register));
+                assertEquals(1, cashAudit(tenant, store, admin).size());
+                assertEquals(1L, inspector.queryForObject("""
+                        SELECT count(*) FROM commerce.store_cash_register WHERE tenant_id = ? AND store_id = ?
+                        """, Long.class, tenant, store));
+            } finally {
+                inspector.execute("ALTER TABLE commerce.store_cash_register_audit DROP CONSTRAINT test_reject_register_audit");
+            }
+        }
+    }
+
+    @Test
+    void cashRegisterConcurrentWritesMeasureTenantMutexAndPreserveOneChange() throws Exception {
+        UUID admin = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        var remote = runtimeConnection();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var createWaiter = new CompletableFuture<Integer>();
+            var create = transaction.execute(status -> {
+                operationalContext(tenant, store, admin);
+                assertTrue(runtime.queryForObject("""
+                        SELECT created FROM commerce.create_cash_register(?, ?, 'race', 'Caja', NULL)
+                        """, Boolean.class, tenant, store));
+                var pending = executor.submit(() -> remote.tx().execute(ignored -> {
+                    operationalContext(remote.jdbc(), tenant, store, admin);
+                    long started = System.nanoTime();
+                    createWaiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    var result = remote.jdbc().queryForMap("""
+                            SELECT * FROM commerce.create_cash_register(?, ?, ' RACE ', ' Caja ', NULL)
+                            """, tenant, store);
+                    return Map.entry(result, TimeUnit.NANOSECONDS.toMicros(System.nanoTime() - started));
+                }));
+                awaitCashMutex(createWaiter);
+                return pending;
+            });
+            var result = create.get(15, TimeUnit.SECONDS);
+            assertEquals(false, result.getKey().get("created"));
+            assertTrue(result.getValue() > 0);
+            System.out.printf("AG-05 PostgreSQL observed tenant advisory contention, waiting request elapsed %d µs%n",
+                    result.getValue());
+            UUID register = (UUID) result.getKey().get("register_id");
+            assertEquals(1, cashAudit(tenant, store, admin).size());
+
+            String initial = registerTag(tenant, store, admin, register);
+            var editWaiter = new CompletableFuture<Integer>();
+            var retirement = transaction.execute(status -> {
+                operationalContext(tenant, store, admin);
+                invokeCashRegisterChange(runtime, tenant, store, register, "RENAME", "Primera", initial);
+                var pending = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                    operationalContext(remote.jdbc(), tenant, store, admin);
+                    editWaiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    invokeCashRegisterChange(remote.jdbc(), tenant, store, register, "RETIRE", "OTHER", initial);
+                }));
+                awaitCashMutex(editWaiter);
+                return pending;
+            });
+            assertWaitingFailure("P2023", retirement);
+            assertEquals(2, cashAudit(tenant, store, admin).size());
+            assertTrue(cashAudit(tenant, store, admin).getFirst().contains("Primera"));
+
+            var conflictWaiter = new CompletableFuture<Integer>();
+            var incompatible = transaction.execute(status -> {
+                operationalContext(tenant, store, admin);
+                assertTrue(runtime.queryForObject("""
+                        SELECT created FROM commerce.create_cash_register(?, ?, 'CLASH', 'Original', NULL)
+                        """, Boolean.class, tenant, store));
+                var pending = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                    operationalContext(remote.jdbc(), tenant, store, admin);
+                    conflictWaiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    remote.jdbc().queryForMap("""
+                            SELECT * FROM commerce.create_cash_register(?, ?, 'CLASH', 'Incompatible', NULL)
+                            """, tenant, store);
+                }));
+                awaitCashMutex(conflictWaiter);
+                return pending;
+            });
+            assertWaitingFailure("P2022", incompatible);
+            assertEquals(3, cashAudit(tenant, store, admin).size());
+
+            String renamed = registerTag(tenant, store, admin, register);
+            var renameWaiter = new CompletableFuture<Integer>();
+            var rename = transaction.execute(status -> {
+                operationalContext(tenant, store, admin);
+                invokeCashRegisterChange(runtime, tenant, store, register, "RETIRE", "OTHER", renamed);
+                var pending = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                    operationalContext(remote.jdbc(), tenant, store, admin);
+                    renameWaiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    invokeCashRegisterChange(remote.jdbc(), tenant, store, register, "RENAME", "Tarde", renamed);
+                }));
+                awaitCashMutex(renameWaiter);
+                return pending;
+            });
+            assertWaitingFailure("P2023", rename);
+            assertEquals(4, cashAudit(tenant, store, admin).size());
+            assertTrue(cashAudit(tenant, store, admin).getFirst().contains("RETIRED"));
+        }
+    }
+
+    private static void awaitCashMutex(CompletableFuture<Integer> waiter) {
+        int pid = waiter.orTimeout(5, TimeUnit.SECONDS).join();
+        for (int attempt = 0; attempt < 100; attempt++) {
+            if (Boolean.TRUE.equals(inspector.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = ? AND NOT granted AND locktype = 'advisory')
+                    """, Boolean.class, pid))) return;
+            java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(25));
+        }
+        fail("Cash register operation never waited for the tenant advisory lock");
+    }
+
+    @Test
+    void cashRegisterAssignmentRevocationAndWritesFollowBothConfirmationOrders() throws Exception {
+        UUID admin = user();
+        UUID manager = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        UUID sibling = operationalStore(tenant, admin);
+        assign(transaction, runtime, tenant, admin, manager, "MEMBER");
+        for (UUID target : List.of(store, sibling)) {
+            operationalChange(tenant, target, admin, manager, operationalEtag(tenant, target, admin, manager),
+                    "ASSIGN", "RESPONSABLE_SUCURSAL", null);
+        }
+        UUID register = (UUID) createRegister(tenant, store, admin, "A", "Original").get("register_id");
+        String managerTag = registerTag(tenant, store, manager, register);
+        var remote = runtimeConnection();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            String assignmentTag = operationalEtag(tenant, store, admin, manager);
+            var writerWaiter = new CompletableFuture<Integer>();
+            var denied = transaction.execute(status -> {
+                operationalContext(tenant, store, admin);
+                invokeOperationalChange(runtime, tenant, store, manager, assignmentTag, "REVOKE", null, "SECURITY");
+                var pending = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                    operationalContext(remote.jdbc(), tenant, store, manager);
+                    writerWaiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    invokeCashRegisterChange(remote.jdbc(), tenant, store, register, "RENAME", "Denegada", managerTag);
+                }));
+                awaitCashMutex(writerWaiter);
+                return pending;
+            });
+            assertWaitingFailure("P2001", denied);
+            assertEquals(1, cashAudit(tenant, store, admin).size());
+            assertTrue(createRegister(tenant, sibling, manager, "A", "Otra").containsKey("register_id"));
+
+            operationalChange(tenant, store, admin, manager, operationalEtag(tenant, store, admin, manager),
+                    "ASSIGN", "RESPONSABLE_SUCURSAL", null);
+            assertSqlState("P2023", () ->
+                    changeRegister(tenant, store, manager, register, "RENAME", "Obsoleta", managerTag));
+            String refreshed = registerTag(tenant, store, manager, register);
+            String revokeTag = operationalEtag(tenant, store, admin, manager);
+            var revokeWaiter = new CompletableFuture<Integer>();
+            var revoke = transaction.execute(status -> {
+                operationalContext(tenant, store, manager);
+                invokeCashRegisterChange(runtime, tenant, store, register, "RENAME", "Confirmada", refreshed);
+                var pending = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                    operationalContext(remote.jdbc(), tenant, store, admin);
+                    revokeWaiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    invokeOperationalChange(remote.jdbc(), tenant, store, manager, revokeTag, "REVOKE", null, "SECURITY");
+                }));
+                awaitCashMutex(revokeWaiter);
+                return pending;
+            });
+            revoke.get(15, TimeUnit.SECONDS);
+        }
+        assertSqlState("P2001", () -> registerTag(tenant, store, manager, register));
+        assertEquals(2, cashAudit(tenant, store, admin).size());
+        assertTrue(cashAudit(tenant, store, admin).getFirst().contains(manager.toString()));
+    }
+
+    @Test
+    void cashRegisterWriteSerializesWithMembershipAndGlobalIdentityTransitions() throws Exception {
+        for (String transition : List.of("DEMOTION", "REVOCATION", "SUSPENSION")) {
+            for (boolean lossFirst : List.of(true, false)) {
+                assertCashRegisterAccessTransition(transition, lossFirst);
+            }
+        }
+    }
+
+    private static void assertCashRegisterAccessTransition(String transition, boolean lossFirst) throws Exception {
+        UUID admin = user();
+        UUID actor = user();
+        UUID tenant = tenant(admin);
+        UUID store = operationalStore(tenant, admin);
+        if (transition.equals("DEMOTION")) {
+            assign(transaction, runtime, tenant, admin, actor, "ADMIN");
+        } else {
+            assign(transaction, runtime, tenant, admin, actor, "MEMBER");
+            operationalChange(tenant, store, admin, actor, operationalEtag(tenant, store, admin, actor),
+                    "ASSIGN", "RESPONSABLE_SUCURSAL", null);
+        }
+        UUID register = (UUID) createRegister(tenant, store, admin, "A", "Original").get("register_id");
+        String actorTag = registerTag(tenant, store, actor, register);
+        String rejection = transition.equals("SUSPENSION") ? "P2010" : "P2001";
+        var remote = runtimeConnection();
+        var operatorTx = new TransactionTemplate(new DataSourceTransactionManager(operator.getDataSource()));
+        var transitionConnection = transition.equals("SUSPENSION")
+                ? new RuntimeConnection(operator, operatorTx) : remote;
+        var waiter = new CompletableFuture<Integer>();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            if (lossFirst) {
+                var pending = transitionConnection.tx().execute(status -> {
+                    applyCashRegisterAccessTransition(transitionConnection.jdbc(), tenant, admin, actor, transition);
+                    var write = executor.submit(() -> transaction.executeWithoutResult(ignored -> {
+                        operationalContext(tenant, store, actor);
+                        waiter.complete(runtime.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        invokeCashRegisterChange(runtime, tenant, store, register, "RENAME", "Nueva", actorTag);
+                    }));
+                    awaitLock(waiter);
+                    return write;
+                });
+                assertWaitingFailure(rejection, pending);
+            } else {
+                var pending = transaction.execute(status -> {
+                    operationalContext(tenant, store, actor);
+                    invokeCashRegisterChange(runtime, tenant, store, register, "RENAME", "Nueva", actorTag);
+                    var revoke = executor.submit(() -> transitionConnection.tx().executeWithoutResult(ignored -> {
+                        waiter.complete(transitionConnection.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        applyCashRegisterAccessTransition(transitionConnection.jdbc(), tenant, admin, actor, transition);
+                    }));
+                    awaitLock(waiter);
+                    return revoke;
+                });
+                pending.get(15, TimeUnit.SECONDS);
+            }
+        }
+        assertSqlState(rejection, () -> registerTag(tenant, store, actor, register));
+        var audit = cashAudit(tenant, store, admin);
+        assertEquals(lossFirst ? 1 : 2, audit.size(), transition);
+        if (!lossFirst) {
+            assertTrue(audit.getFirst().contains(actor.toString()));
+            assertTrue(audit.getFirst().contains("Nueva"));
+        }
+    }
+
+    private static void applyCashRegisterAccessTransition(JdbcTemplate jdbc, UUID tenant, UUID admin,
+                                                          UUID actor, String transition) {
+        if (transition.equals("SUSPENSION")) {
+            assertTrue(jdbc.queryForObject("SELECT commerce.suspend_global_user(?)", Boolean.class, actor));
+            return;
+        }
+        context(jdbc, admin, tenant);
+        if (transition.equals("DEMOTION")) {
+            jdbc.queryForList("SELECT commerce.assign_membership(?, ?, 'MEMBER')", tenant, actor);
+        } else {
+            jdbc.queryForList("SELECT commerce.revoke_membership(?, ?)", tenant, actor);
+        }
+    }
+
+    private static void invokeCashRegisterChange(JdbcTemplate jdbc, UUID tenant, UUID store, UUID register,
+                                                 String action, String value, String etag) {
+        jdbc.queryForList("SELECT commerce.change_cash_register(?, ?, ?, ?, ?, ?, NULL)",
+                tenant, store, register, action, value, etag);
+    }
+
+    private static List<String> cashAudit(UUID tenant, UUID store, UUID actor) {
+        return transaction.execute(status -> {
+            operationalContext(tenant, store, actor);
+            return runtime.queryForList("SELECT body FROM commerce.list_cash_register_audit(?, ?, NULL, NULL, 10)",
+                    String.class, tenant, store);
+        });
+    }
+
+    private static Map<String, Object> createRegister(UUID tenant, UUID store, UUID actor, String code, String name) {
+        return transaction.execute(status -> {
+            operationalContext(tenant, store, actor);
+            return runtime.queryForMap("SELECT * FROM commerce.create_cash_register(?, ?, ?, ?, NULL)",
+                    tenant, store, code, name);
+        });
+    }
+
+    private static String registerTag(UUID tenant, UUID store, UUID actor, UUID register) {
+        return transaction.execute(status -> {
+            operationalContext(tenant, store, actor);
+            return runtime.queryForObject("SELECT etag FROM commerce.get_cash_register(?, ?, ?)",
+                    String.class, tenant, store, register);
+        });
+    }
+
+    private static void changeRegister(UUID tenant, UUID store, UUID actor, UUID register,
+                                       String action, String value, String etag) {
+        transaction.executeWithoutResult(status -> {
+            operationalContext(tenant, store, actor);
+            invokeCashRegisterChange(runtime, tenant, store, register, action, value, etag);
+        });
+    }
+
 
     private static void assertOperationalRows(long expected) {
         assertEquals(expected, inspector.queryForObject(

@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { logIn } from './auth-fixture'
+import { fixture, logIn } from './auth-fixture'
 
 test.skip(process.env.AUTH_E2E !== '1', 'Requiere el entorno aislado de autenticación.')
 
@@ -23,6 +23,17 @@ test('sesión real, recarga, CSRF y logout entre pestañas', async ({ page, cont
       ? body.userId as string : ''
   })
   expect(userId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i)
+  if (process.env.COMMERCE_E2E_ROLLBACK === '1') {
+    const access = await page.evaluate(async (tenant) => {
+      const stores = `/api/tenants/${tenant}/stores`
+      const response = await fetch(stores)
+      const location = (await response.json()).items.find((store: { code: string }) => store.code === 'CAJAS')
+      const role = await fetch(`${stores}/${location.id}/operational-access`)
+      return { status: role.status, body: await role.json() }
+    }, fixture('TENANT_E2E_A'))
+    expect(access.status).toBe(200)
+    expect(access.body.effectiveRole).toBe('ADMIN')
+  }
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length])).toEqual([0, 0])
   await page.reload()
   await expect(page.getByText('Sesión iniciada')).toBeVisible()

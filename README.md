@@ -117,3 +117,9 @@ La operación confirma la empresa, su primer administrador y la auditoría en la
 Antes de actualizar una instalación que ya tiene V5, volvé a ejecutar `infra/provision-db-roles.sql` con el administrador autorizado de PostgreSQL y las credenciales del entorno. El procedimiento prepara los roles internos que exige V6. Flyway la aplica durante el siguiente arranque.
 
 En **Empresas**, seleccioná una empresa y abrí **Roles operativos** en la sucursal. El administrador puede consultar, otorgar, cambiar y retirar roles, y consultar la auditoría. Si dos administradores cambian el mismo estado, la interfaz pide consultar de nuevo antes de confirmar otra escritura. Ver el [contrato HTTP](docs/architecture/openapi-us-004-1.yaml).
+
+## Cajas por sucursal
+
+Antes de actualizar una instalación con V6, volvé a ejecutar `infra/provision-db-roles.sql` con el administrador de PostgreSQL y las credenciales del entorno. Flyway aplica V7 en el siguiente arranque y conserva los datos existentes.
+
+En **Empresas**, seleccioná una empresa y abrí **Cajas** en la sucursal. Los permisos vigentes determinan qué cajas, acciones e historial están disponibles. Ver el [contrato HTTP](docs/architecture/openapi-us-004-2.yaml).

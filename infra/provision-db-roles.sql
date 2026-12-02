@@ -22,7 +22,8 @@ SELECT format('CREATE ROLE %I', role_name)
 FROM (VALUES ('commerce_app'), ('commerce_migrator'), ('commerce_operator'),
              ('commerce_tenant_discovery'), ('commerce_tenant_mutator'),
              ('commerce_operational_reader'), ('commerce_operational_writer'),
-             ('commerce_operational_identity'), ('commerce_operational_membership')) AS required(role_name)
+             ('commerce_operational_identity'), ('commerce_operational_membership'),
+             ('commerce_cash_register_reader'), ('commerce_cash_register_writer')) AS required(role_name)
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = required.role_name)
 \gexec
 
@@ -38,6 +39,8 @@ ALTER ROLE commerce_operational_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATERO
 ALTER ROLE commerce_operational_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE commerce_operational_identity NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE commerce_operational_membership NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_cash_register_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_cash_register_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 DO $$
 BEGIN
@@ -47,16 +50,19 @@ BEGIN
         WHERE member.rolname IN ('commerce_app', 'commerce_operator', 'commerce_tenant_discovery',
                                  'commerce_tenant_mutator', 'commerce_migrator', 'commerce_operational_reader',
                                  'commerce_operational_writer', 'commerce_operational_identity',
-                                 'commerce_operational_membership')
+                                 'commerce_operational_membership', 'commerce_cash_register_reader',
+                                 'commerce_cash_register_writer')
           AND NOT (member.rolname = 'commerce_migrator'
                    AND granted.rolname IN ('commerce_tenant_discovery', 'commerce_tenant_mutator',
                                           'commerce_operational_reader', 'commerce_operational_writer',
-                                          'commerce_operational_identity', 'commerce_operational_membership'))
+                                          'commerce_operational_identity', 'commerce_operational_membership',
+                                          'commerce_cash_register_reader', 'commerce_cash_register_writer'))
     ) OR EXISTS (
         SELECT 1 FROM pg_auth_members m JOIN pg_roles member ON member.oid = m.member
         JOIN pg_roles granted ON granted.oid = m.roleid
         WHERE granted.rolname IN ('commerce_operational_reader', 'commerce_operational_writer',
-                                  'commerce_operational_identity', 'commerce_operational_membership')
+                                  'commerce_operational_identity', 'commerce_operational_membership',
+                                  'commerce_cash_register_reader', 'commerce_cash_register_writer')
           AND (member.rolname <> 'commerce_migrator' OR m.admin_option OR m.inherit_option OR NOT m.set_option)
     ) OR EXISTS (
         SELECT 1 FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid
@@ -73,6 +79,8 @@ GRANT commerce_tenant_discovery, commerce_tenant_mutator TO commerce_migrator WI
 GRANT commerce_tenant_discovery, commerce_tenant_mutator TO commerce_migrator WITH SET TRUE;
 GRANT commerce_operational_reader, commerce_operational_writer, commerce_operational_identity,
     commerce_operational_membership TO commerce_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+GRANT commerce_cash_register_reader, commerce_cash_register_writer TO commerce_migrator
+    WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 SELECT format('GRANT CREATE ON DATABASE %I TO commerce_migrator', current_database())
 \gexec
 SELECT format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database())

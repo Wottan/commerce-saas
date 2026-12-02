@@ -1,0 +1,603 @@
+openapi: 3.0.3
+info:
+  title: Commerce SaaS — Cajas por sucursal
+  version: 0.1.0
+  description: Propuesta US-004.2 pendiente de aprobación técnica.
+security:
+  - SessionCookie: []
+paths:
+  /api/tenants/{tenantId}/stores/{storeId}/cash-registers:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+    get:
+      operationId: listStoreCashRegisters
+      description: Lista todas las cajas para ADMIN y responsable. OPERADOR_CAJA solo consulta activas.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200':
+          $ref: '#/components/responses/RegisterList'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: createStoreCashRegister
+      description: ADMIN o responsable. Repetir código canónico y nombre original de una caja todavía activa devuelve su representación actual sin otro evento.
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterCreate'
+      responses:
+        '200':
+          $ref: '#/components/responses/Replay'
+        '201':
+          $ref: '#/components/responses/Created'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/cash-registers/{registerId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+      - $ref: '#/components/parameters/RegisterId'
+    get:
+      operationId: getStoreCashRegister
+      description: ADMIN y responsable obtienen ETag de edición. OPERADOR_CAJA solo puede consultar cajas activas y no recibe ETag.
+      responses:
+        '200':
+          $ref: '#/components/responses/RegisterDetail'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      operationId: changeStoreCashRegister
+      description: ADMIN o responsable. Renombra o da de baja con la etiqueta fuerte de GET. Un 412 exige releer y confirmar.
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterChange'
+      responses:
+        '204':
+          $ref: '#/components/responses/Changed'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Stale'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '428':
+          $ref: '#/components/responses/PreconditionRequired'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/cash-registers/{registerId}/history:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+      - $ref: '#/components/parameters/RegisterId'
+    get:
+      operationId: listStoreCashRegisterStatusHistory
+      description: ADMIN o responsable. Proyecta alta y baja en orden de revisión descendente, con estados anterior y nuevo y fecha.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200':
+          $ref: '#/components/responses/RegisterHistory'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/cash-register-audit:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+    get:
+      operationId: listStoreCashRegisterAudit
+      description: Solo ADMIN. Devuelve eventos confirmados de cajas de esta sucursal ordenados por instante e identificador descendentes.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200':
+          $ref: '#/components/responses/RegisterAudit'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-commerce_session
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    StoreId:
+      name: storeId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    RegisterId:
+      name: registerId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 50
+    After:
+      name: after
+      in: query
+      description: Marcador opaco emitido como nextCursor por la misma operación.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 192
+        pattern: '^[A-Za-z0-9_-]+$'
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      description: Token de sesión obtenido de GET /api/auth/session.
+      schema:
+        type: string
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Exactamente una etiqueta fuerte de la lectura individual. La ausencia devuelve 428.
+      schema:
+        type: string
+        minLength: 2
+        maxLength: 256
+        pattern: '^"[!#-~]*"$'
+  headers:
+    NoStore:
+      schema:
+        type: string
+        enum: [no-store]
+    EditTag:
+      description: Etiqueta fuerte opaca para ADMIN y responsable.
+      schema:
+        type: string
+        pattern: '^"cr1\.[A-Za-z0-9_-]{43}"$'
+    Location:
+      description: Ruta relativa del recurso creado.
+      schema:
+        type: string
+  responses:
+    RegisterList:
+      description: Página de cajas visibles.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/RegisterPage'
+    Replay:
+      description: Alta equivalente a una caja activa ya existente.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Register'
+    Created:
+      description: Caja creada y auditada.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Location:
+          $ref: '#/components/headers/Location'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Register'
+    RegisterDetail:
+      description: Caja visible para el actor.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        ETag:
+          $ref: '#/components/headers/EditTag'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Register'
+    Changed:
+      description: Cambio confirmado o resultado equivalente con precondición vigente.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+    RegisterHistory:
+      description: Página del historial de estados.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/HistoryPage'
+    RegisterAudit:
+      description: Página de auditoría administrativa.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuditPage'
+    BadRequest:
+      description: Solicitud, UUID, marcador o etiqueta inválida.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [INVALID_REQUEST]
+    Unauthorized:
+      description: Sesión o identidad global inactiva.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [SESSION_REQUIRED]
+    Forbidden:
+      description: Acción no permitida en sucursal accesible o rechazo de origen/CSRF.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [FORBIDDEN, CSRF_REJECTED]
+    NotFound:
+      description: Recurso ausente o fuera de alcance operativo.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [NOT_FOUND]
+    Conflict:
+      description: Código ocupado o reservado, caja retirada o motivo de baja incompatible.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [CASH_REGISTER_CODE_UNAVAILABLE, CASH_REGISTER_RETIRED, CASH_REGISTER_RETIRE_REASON_MISMATCH]
+    Stale:
+      description: Precondición obsoleta.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [PRECONDITION_FAILED]
+    UnsupportedMediaType:
+      description: La mutación requiere un cuerpo JSON.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [UNSUPPORTED_MEDIA_TYPE]
+    PreconditionRequired:
+      description: La mutación requiere If-Match.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [PRECONDITION_REQUIRED]
+    Unavailable:
+      description: La operación no está disponible temporalmente.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [SERVICE_UNAVAILABLE, AUTH_UNAVAILABLE]
+  schemas:
+    State:
+      type: string
+      enum: [ACTIVE, RETIRED]
+    RetireReason:
+      type: string
+      enum: [REPLACEMENT, STORE_REORGANIZATION, OTHER]
+    RegisterNameInput:
+      type: string
+      maxLength: 256
+      description: Se eliminan espacios ASCII exteriores. El nombre resultante contiene de 1 a 120 puntos de código y carece de controles U+0000–U+001F o U+007F–U+009F.
+    Register:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, state, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          pattern: '^[A-Z0-9][A-Z0-9_-]{0,31}$'
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+        state:
+          $ref: '#/components/schemas/State'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RegisterCreate:
+      type: object
+      additionalProperties: false
+      required: [code, name]
+      properties:
+        code:
+          type: string
+          maxLength: 128
+          pattern: '^ *[A-Za-z0-9][A-Za-z0-9_-]{0,31} *$'
+          description: El código almacenado se normaliza a mayúsculas ASCII y carece de espacios exteriores.
+        name:
+          $ref: '#/components/schemas/RegisterNameInput'
+    RegisterChange:
+      oneOf:
+        - $ref: '#/components/schemas/RenameRegister'
+        - $ref: '#/components/schemas/RetireRegister'
+      discriminator:
+        propertyName: action
+        mapping:
+          RENAME: '#/components/schemas/RenameRegister'
+          RETIRE: '#/components/schemas/RetireRegister'
+    RenameRegister:
+      type: object
+      additionalProperties: false
+      required: [action, name]
+      properties:
+        action:
+          type: string
+          enum: [RENAME]
+        name:
+          $ref: '#/components/schemas/RegisterNameInput'
+    RetireRegister:
+      type: object
+      additionalProperties: false
+      required: [action, reason]
+      properties:
+        action:
+          type: string
+          enum: [RETIRE]
+        reason:
+          $ref: '#/components/schemas/RetireReason'
+    HistoryEvent:
+      type: object
+      additionalProperties: false
+      required: [occurredAt, action, previousState, newState]
+      properties:
+        occurredAt:
+          type: string
+          format: date-time
+        action:
+          type: string
+          enum: [CREATED, RETIRED]
+        previousState:
+          type: string
+          nullable: true
+          enum: [ACTIVE, null]
+        newState:
+          $ref: '#/components/schemas/State'
+    AuditEvent:
+      type: object
+      additionalProperties: false
+      required: [id, tenantId, storeId, registerId, actorUserId, occurredAt, action, result, previousState, newState, previousName, newName, reason]
+      properties:
+        id:
+          type: string
+          format: uuid
+        tenantId:
+          type: string
+          format: uuid
+        storeId:
+          type: string
+          format: uuid
+        registerId:
+          type: string
+          format: uuid
+        actorUserId:
+          type: string
+          format: uuid
+        occurredAt:
+          type: string
+          format: date-time
+        action:
+          type: string
+          enum: [CREATED, RENAMED, RETIRED]
+        result:
+          type: string
+          enum: [CONFIRMED]
+        previousState:
+          type: string
+          nullable: true
+          enum: [ACTIVE, null]
+        newState:
+          $ref: '#/components/schemas/State'
+        previousName:
+          type: string
+          nullable: true
+          maxLength: 120
+        newName:
+          type: string
+          nullable: true
+          maxLength: 120
+        reason:
+          type: string
+          nullable: true
+          enum: [REPLACEMENT, STORE_REORGANIZATION, OTHER, null]
+    RegisterPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/Register'
+        nextCursor:
+          type: string
+          nullable: true
+    HistoryPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HistoryEvent'
+        nextCursor:
+          type: string
+          nullable: true
+    AuditPage:
+      type: object
+      additionalProperties: false
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/AuditEvent'
+        nextCursor:
+          type: string
+          nullable: true

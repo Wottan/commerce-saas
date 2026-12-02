@@ -5,6 +5,7 @@ import {
 } from './tenantApi'
 import type { Membership, ResultPage, Role, Store, TenantContext } from './tenantApi'
 import { OperationalRoles } from './OperationalRoles'
+import { CashRegisters } from './CashRegisters'
 
 const routePattern = new RegExp(`^/tenants/(${uuidPattern})/?$`)
 const currentRoute = () => routePattern.exec(window.location.pathname)?.[1]
@@ -33,6 +34,7 @@ type Data = {
 export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; recheckSession: () => void }) {
   const [route, setRoute] = useState(currentRoute)
   const [operationalStore, setOperationalStore] = useState(() => new URLSearchParams(window.location.search).get('sucursal'))
+  const [cashStore, setCashStore] = useState<string | null>(null)
   const [data, setData] = useState<Data>()
   const [notice, setNotice] = useState('')
   const [checking, setChecking] = useState(true)
@@ -61,6 +63,7 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
     setChecking(true)
     setCursors({})
     setRoute(tenant)
+    setCashStore(null)
     setOperationalStore(history === 'keep' ? new URLSearchParams(window.location.search).get('sucursal') : null)
     setRevision((value) => value + 1)
     if (history !== 'keep') {
@@ -243,6 +246,14 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
                       <OperationalRoles key={`${route}/${store.id}/${data.context.role}`}
                         tenant={route} store={store} role={data.context.role} members={data.members.items}
                         csrfToken={csrfToken} recheckSession={recheckSession} />
+                    )}
+                    <button type="button" aria-expanded={cashStore === store.id}
+                      onClick={() => setCashStore((current) => current === store.id ? null : store.id)}>
+                      Cajas de {store.name}
+                    </button>
+                    {cashStore === store.id && data.context && (
+                      <CashRegisters key={`${route}/${store.id}/${data.context.role}`}
+                        tenant={route} store={store} csrfToken={csrfToken} recheckSession={recheckSession} />
                     )}
                     {data.context?.role === 'ADMIN' && (
                       <details>
