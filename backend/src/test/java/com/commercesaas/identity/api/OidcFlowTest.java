@@ -23,6 +23,7 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -60,6 +61,28 @@ class OidcFlowTest {
         assertEquals("/?auth=failed", response.getHeader("Location"));
         assertNull(request.getSession(false));
         assertNull(SecurityContextHolder.getContext().getAuthentication());
+    }
+
+    @Test
+    void reauthenticationReplacesTheSessionAndItsAttributes() {
+        UUID actor = UUID.randomUUID();
+        when(identities.findActive(ISSUER, "first")).thenReturn(Optional.of(actor));
+        var request = new MockHttpServletRequest();
+        var response = new MockHttpServletResponse();
+        var previous = request.getSession(true);
+        String sessionId = previous.getId();
+        previous.setAttribute("previousAuthenticationMarker", "old");
+        previous.setAttribute(BrowserSession.EXPIRES_AT, NOW.plusSeconds(30));
+
+        flow.succeed(request, response, externalAuthentication("first", "person@example.test"));
+
+        var fresh = request.getSession(false);
+        assertNotEquals(sessionId, fresh.getId());
+        assertNull(fresh.getAttribute("previousAuthenticationMarker"));
+        assertEquals(NOW.plus(BrowserSession.ABSOLUTE), BrowserSession.expiresAt(fresh));
+        var context = (SecurityContext) fresh.getAttribute(
+                HttpSessionSecurityContextRepository.SPRING_SECURITY_CONTEXT_KEY);
+        assertEquals(actor.toString(), context.getAuthentication().getName());
     }
 
     private UUID authenticatedUser(String subject, String email) {

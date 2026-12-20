@@ -1,0 +1,27 @@
+US-004.3 S-10 — Ejecución focalizada
+Base: fb48c00b0cb5673e4a93a49def8ec3dc832cfe25
+Rama: feat/commerce-saas-us-004-3
+Comando: node docs/tasks/US-004.3/spike/run-s10.mjs
+SHA-256 runner: F34C87CF8C76DEA13412D7162AA975ADB0491045C09BE70FC9CD8EAB71DCA64E
+Salida del proceso: 0
+Modo: Chrome visible, PWA instalada por CDP y perfil sintético persistente exclusivo.
+S-01 a S-09: sin nueva ejecución. Evidencia original verificada por huella.
+
+Salida del runner:
+HTTPS loopback: respuesta verificada con certificado efímero.
+openjdk version "21.0.11" 2026-04-21 LTS
+Chrome visible: Chrome/158.0.8127.89 | Windows_NT 10.0.26200 | Node v24.21.0
+Pestaña convencional: identidad generada y persistida, Java verificó ENROLL.
+PWA.launch: target distinto, tipo tab, mismo browserContextId.
+Diagnóstico: Runtime.evaluate en el target tab devuelve CDP -32601.
+CDP: página hija de la ventana instalada adjunta por sesión plana.
+Ventana instalada distinta: origen HTTPS y standalone comprobados, UUID y huella coinciden, Java verificó reto nuevo.
+Proceso Chrome del perfil sintético finalizado. Se inicia otro con el mismo perfil.
+Chrome visible: Chrome/158.0.8127.89 | Windows_NT 10.0.26200 | Node v24.21.0
+PWA.launch: target distinto, tipo tab, mismo browserContextId.
+Diagnóstico: Runtime.evaluate en el target tab devuelve CDP -32601.
+CDP: página hija de la ventana instalada adjunta por sesión plana.
+Ventana instalada distinta: origen HTTPS y standalone comprobados, UUID y huella coinciden, Java verificó reto nuevo.
+Desinstalación de la PWA sintética confirmada por CDP.
+Limpieza: solo el directorio sintético verificado.
+S-10 PASS

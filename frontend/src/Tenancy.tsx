@@ -6,6 +6,7 @@ import {
 import type { Membership, ResultPage, Role, Store, TenantContext } from './tenantApi'
 import { OperationalRoles } from './OperationalRoles'
 import { CashRegisters } from './CashRegisters'
+import { PosTerminals } from './PosTerminals'
 
 const routePattern = new RegExp(`^/tenants/(${uuidPattern})/?$`)
 const currentRoute = () => routePattern.exec(window.location.pathname)?.[1]
@@ -35,6 +36,7 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
   const [route, setRoute] = useState(currentRoute)
   const [operationalStore, setOperationalStore] = useState(() => new URLSearchParams(window.location.search).get('sucursal'))
   const [cashStore, setCashStore] = useState<string | null>(null)
+  const [posStore, setPosStore] = useState<string | null>(null)
   const [data, setData] = useState<Data>()
   const [notice, setNotice] = useState('')
   const [checking, setChecking] = useState(true)
@@ -64,6 +66,7 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
     setCursors({})
     setRoute(tenant)
     setCashStore(null)
+    setPosStore(null)
     setOperationalStore(history === 'keep' ? new URLSearchParams(window.location.search).get('sucursal') : null)
     setRevision((value) => value + 1)
     if (history !== 'keep') {
@@ -253,6 +256,14 @@ export function Tenancy({ csrfToken, recheckSession }: { csrfToken: string; rech
                     </button>
                     {cashStore === store.id && data.context && (
                       <CashRegisters key={`${route}/${store.id}/${data.context.role}`}
+                        tenant={route} store={store} csrfToken={csrfToken} recheckSession={recheckSession} />
+                    )}
+                    <button type="button" aria-expanded={posStore === store.id}
+                      onClick={() => setPosStore((current) => current === store.id ? null : store.id)}>
+                      Instalaciones POS de {store.name}
+                    </button>
+                    {posStore === store.id && data.context && (
+                      <PosTerminals key={route + '/' + store.id + '/' + data.context.role}
                         tenant={route} store={store} csrfToken={csrfToken} recheckSession={recheckSession} />
                     )}
                     {data.context?.role === 'ADMIN' && (

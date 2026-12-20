@@ -44,6 +44,8 @@ const env = {
   APP_EXTERNAL_ORIGIN: origin,
   APP_TLS_CERT: cert,
   APP_TLS_KEY: key,
+  COMMERCE_POS_HMAC_KEY: randomBytes(32).toString('base64url'),
+  COMMERCE_E2E_POS_ROLLBACK: rollbackJar ? '1' : '0',
   AUTH_E2E: '1',
   AUTH_E2E_USERNAME: 'commerce-test',
   AUTH_E2E_PASSWORD: randomBytes(16).toString('hex'),
@@ -189,7 +191,7 @@ COMMIT;
   });
 }
 
-function cashRegisterBaseline() {
+function rollbackSnapshot() {
   const result = spawnSync('docker', [...composeArgs, 'exec', '-T', 'postgres', 'psql',
     '-XqAt', '-v', 'ON_ERROR_STOP=1', '-U', 'appuser', '-d', 'appdb', '-c',
     `SELECT (SELECT count(*) FROM commerce.store_cash_register) || '/' ||
@@ -198,10 +200,17 @@ function cashRegisterBaseline() {
       (SELECT encode(sha256(convert_to(string_agg(to_jsonb(r)::text, '' ORDER BY r.id), 'UTF8')), 'hex')
          FROM commerce.store_cash_register r) || '/' ||
       (SELECT encode(sha256(convert_to(string_agg(to_jsonb(a)::text, '' ORDER BY a.id), 'UTF8')), 'hex')
-         FROM commerce.store_cash_register_audit a);`,
+         FROM commerce.store_cash_register_audit a) || '/' ||
+      (SELECT count(*) FROM commerce.pos_terminal WHERE state = 'AUTHORIZED') || '/' ||
+      (SELECT encode(sha256(convert_to(string_agg(to_jsonb(t)::text, '' ORDER BY t.id), 'UTF8')), 'hex')
+         FROM commerce.pos_terminal t) || '/' ||
+      (SELECT encode(sha256(convert_to(string_agg(to_jsonb(a)::text, '' ORDER BY a.id), 'UTF8')), 'hex')
+         FROM commerce.pos_audit_event a) || '/' ||
+      (SELECT encode(sha256(convert_to(string_agg(to_jsonb(i)::text, '' ORDER BY i.id), 'UTF8')), 'hex')
+         FROM commerce.pos_installation i);`,
   ], { cwd: root, env, encoding: 'utf8' });
   if (result.error) throw result.error;
-  if (result.status !== 0) throw new Error('Could not verify V7 rollback fixture');
+  if (result.status !== 0) throw new Error('Could not verify V8 rollback fixture');
   return result.stdout.trim();
 }
 
@@ -245,18 +254,20 @@ try {
     console.log(`Synthetic username: ${env.AUTH_E2E_USERNAME}. See the ephemeral realm fixture in ${fixture} for its password.`);
     await delay(2 ** 31 - 1, undefined, { signal: interrupted.signal });
   } else {
-    await runBrowser(['auth.spec.ts', 'tenancy.spec.ts', 'cash-registers.spec.ts']);
+    const specs = ['auth.spec.ts', 'tenancy.spec.ts', 'cash-registers.spec.ts', 'pos-terminals.spec.ts'];
+    if (rollbackJar) specs.push('pos-rollback.spec.ts');
+    await runBrowser(specs);
     if (rollbackJar) {
-      const before = cashRegisterBaseline();
-      if (!/^[1-9]\d*\/[1-9]\d*\/7\/[0-9a-f]{64}\/[0-9a-f]{64}$/.test(before)) {
-        throw new Error('AG-06 requires V7 and persisted cash register data');
+      const before = rollbackSnapshot();
+      if (!/^[1-9]\d*\/[1-9]\d*\/8\/(?:[0-9a-f]{64}\/){2}[1-9]\d*(?:\/[0-9a-f]{64}){3}$/.test(before)) {
+        throw new Error('AG-06 requires V8, cash register data and an active POS installation');
       }
       await stop(backend);
       const previous = start('java', [...backendArgs, rollbackJar]);
       await waitFor(`${backendOrigin}/api/health`, healthy, previous);
-      await runBrowser(['auth.spec.ts'], join(frontend, 'test-results/e2e-rollback.xml'));
-      if (cashRegisterBaseline() !== before) throw new Error('AG-06 cash register data changed');
-      console.log(`AG-06 PASS: previous binary healthy, OIDC and operational access passed, V7 registers/events/version ${before.split('/').slice(0, 3).join('/')}, row digests preserved`);
+      await runBrowser(['auth.spec.ts', 'pos-rollback.spec.ts'], join(frontend, 'test-results/e2e-rollback.xml'));
+      if (rollbackSnapshot() !== before) throw new Error('AG-06 persisted cash register or POS data changed');
+      console.log(`AG-06 PASS: previous binary healthy, OIDC and operational access passed, V8 registers/events/version ${before.split('/').slice(0, 3).join('/')}, row digests preserved`);
     }
   }
 } catch (error) {

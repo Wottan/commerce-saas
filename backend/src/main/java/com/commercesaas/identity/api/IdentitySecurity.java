@@ -121,7 +121,7 @@ class IdentitySecurity {
         http.securityContext(context -> context.securityContextRepository(contexts))
                 .requestCache(AbstractHttpConfigurer::disable)
                 .logout(AbstractHttpConfigurer::disable)
-                .sessionManagement(session -> session.sessionFixation().changeSessionId())
+                .sessionManagement(session -> session.sessionFixation().none())
                 .csrf(config -> config.csrfTokenRepository(csrf))
                 .addFilterBefore(new IdentitySessionFilter(identities, transactions, sessionClock, settings.origin()),
                         CsrfFilter.class)

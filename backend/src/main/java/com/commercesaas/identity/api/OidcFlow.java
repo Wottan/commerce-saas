@@ -71,7 +71,12 @@ final class OidcFlow {
             return;
         }
 
-        var session = request.getSession();
+        // A stale JDBC session save addresses PRIMARY_ID. Replace the row on authentication.
+        var previous = request.getSession(false);
+        if (previous != null) {
+            previous.invalidate();
+        }
+        var session = request.getSession(true);
         session.setMaxInactiveInterval(Math.toIntExact(BrowserSession.INACTIVITY.toSeconds()));
         session.setAttribute(BrowserSession.EXPIRES_AT, clock.instant().plus(BrowserSession.ABSOLUTE));
         csrf.saveToken(null, request, response);

@@ -23,3 +23,8 @@
 # Python validation helpers
 **/__pycache__/
 *.pyc
+
+# Private US-004.3 workspace artifacts
+/.harness-map.md
+/.private-us0043/
+/docs/tasks/US-004.3/design-superseded/.harness-map.md

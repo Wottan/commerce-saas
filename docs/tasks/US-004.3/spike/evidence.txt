@@ -1,0 +1,40 @@
+US-004.3 Spike web/PWA, registro final
+Commerce SaaS HEAD fb48c00b0cb5673e4a93a49def8ec3dc832cfe25
+Árbol base 840dff828f1e5bc7b30937fa00eed1ff2a2d568b
+Rama feat/commerce-saas-us-004-3
+Comando: node docs/tasks/US-004.3/spike/run.mjs --pwa
+Resultado del proceso: exit 1, S-01–S-09 PASS, S-10 FAIL.
+Windows 11 25H2 26200.9974, confirmado por build y UBR de registro y tabla de Microsoft.
+Ejecución con permiso ampliado para ventana de navegador del perfil sintético.
+Interacción con Chrome/158.0.8127.89; la línea "Chrome 158.0.0.0" usa el UA reducido.
+
+Salida del runner:
+HTTPS: preflight con certificado efímero verificado, solo loopback.
+OS Windows_NT 10.0.26200
+openjdk version "21.0.11" 2026-04-21 LTS
+Node v24.21.0 | Playwright 1.65.1
+Modo inicial: Chrome headless, dos directorios de perfil persistente sintéticos.
+Chrome 158.0.0.0
+Chrome build Chrome/158.0.8127.89
+PWA: desinstalación CDP de la aplicación sintética confirmada.
+Ejecución interrumpida en PWA_TARGET_STATE: INSTALLED_PWA_VERIFICATION_OR_CLEANUP_FAILED
+Limpieza: solo el directorio temporal sintético de esta ejecución.
+S-01 PASS
+S-02 PASS
+S-03 PASS
+S-04 PASS
+S-05 PASS
+S-06 PASS
+S-07 PASS
+S-08 PASS
+S-09 PASS
+S-10 FAIL
+
+La instalación real vía CDP, la preferencia standalone, el lanzamiento, la
+conexión al target retornado y Runtime.runIfWaitingForDebugger finalizaron.
+La evaluación del estado de la ventana falló en PWA_TARGET_STATE. El runner no
+pudo confirmar si la ubicación era el fixture o una ventana en blanco.
+La desinstalación fue confirmada por CDP. Esta evidencia no permite afirmar
+que la PWA instalada comparte IndexedDB ni atribuir el fallo a IndexedDB.
+Ninguna otra plataforma o navegador fue ensayado.
+
