@@ -9,3 +9,8 @@
 *.sh text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
+
+# Preserve exact bytes of reviewed US-004.3 archives and executed fixture.
+/docs/tasks/US-004.3/design-superseded/** -text !eol
+/docs/tasks/US-004.3/gate-web-initial/** -text !eol
+/docs/tasks/US-004.3/spike/** -text !eol

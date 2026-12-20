@@ -1,8 +1,8 @@
 openapi: 3.0.3
 info:
   title: Commerce SaaS — Cajas por sucursal
-  version: 0.1.1
-  description: Propuesta US-004.2 pendiente de aprobación técnica.
+  version: 0.1.2
+  description: Contrato de US-004.2 con extensión propuesta por US-004.3 para la baja de caja.
 security:
   - SessionCookie: []
 paths:
@@ -115,7 +115,7 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          $ref: '#/components/responses/Conflict'
+          $ref: '#/components/responses/ChangeConflict'
         '412':
           $ref: '#/components/responses/Stale'
         '415':
@@ -411,6 +411,22 @@ components:
               code:
                 type: string
                 enum: [CASH_REGISTER_CODE_UNAVAILABLE, CASH_REGISTER_RETIRED, CASH_REGISTER_RETIRE_REASON_MISMATCH]
+    ChangeConflict:
+      description: >-
+        La caja fue retirada, el motivo de baja es incompatible o RETIRE se rechaza porque hay una instalación POS
+        autorizada vinculada. La comprobación del vínculo ocurre después de autorizar y validar If-Match.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code:
+                type: string
+                enum: [CASH_REGISTER_CODE_UNAVAILABLE, CASH_REGISTER_RETIRED, CASH_REGISTER_RETIRE_REASON_MISMATCH, CASH_REGISTER_HAS_AUTHORIZED_TERMINALS]
     Stale:
       description: Precondición obsoleta.
       headers:

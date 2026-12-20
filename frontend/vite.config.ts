@@ -24,6 +24,19 @@ export default defineConfig(({ command, mode }) => {
 
   return {
     customLogger: logger,
+    plugins: [{
+      name: 'commerce-csp',
+      apply: 'build',
+      transformIndexHtml: () => [{
+        tag: 'meta',
+        attrs: {
+          'http-equiv': 'Content-Security-Policy',
+          content: "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; " +
+            "connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'",
+        },
+        injectTo: 'head-prepend',
+      }],
+    }],
     server: {
       host: '127.0.0.1',
       port: 5173,

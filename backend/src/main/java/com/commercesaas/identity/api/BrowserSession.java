@@ -5,7 +5,7 @@ import java.time.Instant;
 
 import jakarta.servlet.http.HttpSession;
 
-final class BrowserSession {
+public final class BrowserSession {
     static final Duration INACTIVITY = Duration.ofMinutes(30);
     static final Duration ABSOLUTE = Duration.ofHours(8);
     static final String COOKIE = "__Host-commerce_session";
@@ -14,7 +14,7 @@ final class BrowserSession {
     private BrowserSession() {
     }
 
-    static Instant expiresAt(HttpSession session) {
+    public static Instant expiresAt(HttpSession session) {
         return (Instant) session.getAttribute(EXPIRES_AT);
     }
 

@@ -38,7 +38,7 @@ class FlywayStartupIT {
 
     @Container
     private static final PostgreSQLContainer<?> POSTGRES = DatabaseRoles.configure(new PostgreSQLContainer<>(
-            DockerImageName.parse(System.getProperty("postgres.test.image", "postgres:16-alpine"))
+            DockerImageName.parse(System.getProperty("postgres.test.image", "postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"))
                     .asCompatibleSubstituteFor("postgres"))
             .withPassword(UUID.randomUUID().toString())
             .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(

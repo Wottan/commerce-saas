@@ -1,0 +1,11 @@
+{
+  "id": "/",
+  "name": "Commerce POS Spike",
+  "short_name": "POS Spike",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "icons": [
+    { "src": "/icon.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

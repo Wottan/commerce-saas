@@ -1,0 +1,755 @@
+openapi: 3.0.3
+info:
+  title: Commerce SaaS — Instalaciones POS web
+  version: 0.2.1
+  description: Propuesta US-004.3 para Architecture Gate. Todas las operaciones aplican autorización de sesión y ámbito antes de procesar pruebas y precondiciones.
+security:
+  - SessionCookie: []
+paths:
+  /api/tenants/{tenantId}/stores/{storeId}/pos-terminals:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+    get:
+      operationId: listPosTerminals
+      description: Lista terminales visibles según permisos.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200':
+          $ref: '#/components/responses/TerminalPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    post:
+      operationId: enrollPosTerminal
+      description: >-
+        Crea un expediente PENDING. Con prueba activa, la misma intención o una intención distinta
+        equivalente devuelve 200 con su ID. La equivalencia exige instalación, clave, ámbito,
+        nombre normalizado y generaciones compatibles. Ningún reintento modifica la autorización.
+        Conflictos de instalación u origen se devuelven sin identificar otros ámbitos.
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Enroll'
+      responses:
+        '200':
+          $ref: '#/components/responses/EnrollmentResult'
+        '201':
+          $ref: '#/components/responses/Created'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/Unsupported'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/pos-terminal-challenges:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+    post:
+      operationId: issuePosChallenge
+      description: >-
+        Emite ENROLL, AUTHORIZE, ROTATE o CHECK. AUTHORIZE y ROTATE requieren If-Match.
+        CHECK usa 404 para expediente ausente, oculto o inelegible. ENROLL crea una
+        intención o renueva su reto durante el plazo original. El reto vence en hasta 120 segundos.
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - name: If-Match
+          in: header
+          description: Obligatorio para AUTHORIZE y ROTATE.
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChallengeCommand'
+      responses:
+        '201':
+          $ref: '#/components/responses/Challenge'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Stale'
+        '428':
+          $ref: '#/components/responses/MissingCondition'
+        '415':
+          $ref: '#/components/responses/Unsupported'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/pos-terminals/{terminalId}:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+      - $ref: '#/components/parameters/TerminalId'
+    get:
+      operationId: getPosTerminal
+      description: >-
+        Detalle de configuración para ADMIN y RESPONSABLE_SUCURSAL. Autoriza antes de evaluar
+        condiciones. Valida la sintaxis y evalúa If-Match fuerte antes de If-None-Match débil. Cada cabecera acepta
+        lista o asterisco. Ignora condiciones de fecha. 200 y 304 incluyen ETag y no-store,
+        y expresan configuración sin acreditar elegibilidad.
+      parameters:
+        - name: If-Match
+          in: header
+          schema: { type: string }
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
+      responses:
+        '200':
+          $ref: '#/components/responses/TerminalDetail'
+        '304':
+          $ref: '#/components/responses/TerminalNotModified'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '412':
+          $ref: '#/components/responses/Stale'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+    patch:
+      operationId: changePosTerminal
+      description: Vincula, autoriza, rota o revoca con precondición. LOST, COMPROMISED y CREDENTIAL_REPLACEMENT cierran la instalación. Acceso y visibilidad se verifican primero.
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+        - $ref: '#/components/parameters/IfMatch'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TerminalChange'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '412':
+          $ref: '#/components/responses/Stale'
+        '415':
+          $ref: '#/components/responses/Unsupported'
+        '428':
+          $ref: '#/components/responses/MissingCondition'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/pos-terminals/{terminalId}/history:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+      - $ref: '#/components/parameters/TerminalId'
+    get:
+      operationId: listPosTerminalHistory
+      description: Devuelve transiciones de estado de una terminal para personal de gestión.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200':
+          $ref: '#/components/responses/HistoryPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/pos-terminals/{terminalId}/eligibility:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+      - $ref: '#/components/parameters/TerminalId'
+    post:
+      operationId: checkPosTerminalEligibility
+      description: >-
+        Verifica sesión, prueba CHECK, credencial y vínculo activos. Responde 404 genérico si la terminal queda fuera del alcance,
+        no es elegible o la prueba sintácticamente válida es incorrecta.
+      parameters:
+        - $ref: '#/components/parameters/Csrf'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Proof'
+      responses:
+        '204':
+          $ref: '#/components/responses/NoBody'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '415':
+          $ref: '#/components/responses/Unsupported'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+  /api/tenants/{tenantId}/stores/{storeId}/pos-terminal-audit:
+    parameters:
+      - $ref: '#/components/parameters/TenantId'
+      - $ref: '#/components/parameters/StoreId'
+    get:
+      operationId: listPosTerminalAudit
+      description: Devuelve historial administrativo de la sucursal para ADMIN.
+      parameters:
+        - $ref: '#/components/parameters/Limit'
+        - $ref: '#/components/parameters/After'
+      responses:
+        '200':
+          $ref: '#/components/responses/AuditPage'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '503':
+          $ref: '#/components/responses/Unavailable'
+components:
+  securitySchemes:
+    SessionCookie:
+      type: apiKey
+      in: cookie
+      name: __Host-commerce_session
+  parameters:
+    TenantId:
+      name: tenantId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    StoreId:
+      name: storeId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TerminalId:
+      name: terminalId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    Limit:
+      name: limit
+      in: query
+      schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+    After:
+      name: after
+      in: query
+      description: Cursor opaco de la consulta y alcance actuales.
+      schema: { type: string, minLength: 1, maxLength: 512 }
+    Csrf:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: { type: string }
+    IfMatch:
+      name: If-Match
+      in: header
+      required: true
+      description: Un único ETag fuerte recibido en GET de detalle.
+      schema: { type: string }
+  headers:
+    NoStore:
+      schema: { type: string, enum: [no-store] }
+    EditTag:
+      description: ETag fuerte de gestión, acotado a sesión y permisos. Disponible en detalle de gestión.
+      schema: { type: string }
+  responses:
+    TerminalPage:
+      description: Lista paginada.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/TerminalPage'
+    EnrollmentResult:
+      description: Identificador del expediente confirmado por la misma intención o por otra equivalente.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id]
+            properties:
+              id: { type: string, format: uuid }
+    Created:
+      description: Registro pendiente creado.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Location:
+          required: true
+          schema: { type: string }
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Terminal'
+    Challenge:
+      description: Desafío de un solo uso.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Challenge'
+    TerminalDetail:
+      description: Detalle de terminal visible.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        ETag:
+          $ref: '#/components/headers/EditTag'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Terminal'
+    TerminalNotModified:
+      description: El ETag coincide según If-None-Match. Sin cuerpo.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        ETag:
+          $ref: '#/components/headers/EditTag'
+    NoBody:
+      description: Operación correcta. Sin cuerpo.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+    HistoryPage:
+      description: Transiciones visibles.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/HistoryPage'
+    AuditPage:
+      description: Auditoría administrativa.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/AuditPage'
+    BadRequest:
+      description: Solicitud o prueba inválida.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [BAD_REQUEST, INVALID_DEVICE_PROOF] }
+    Unauthorized:
+      description: Sesión requerida.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [SESSION_REQUIRED] }
+    Forbidden:
+      description: Falta permiso en el ámbito visible o CSRF válido.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [FORBIDDEN, CSRF_REJECTED] }
+    NotFound:
+      description: Recurso ausente, oculto o inelegible.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [NOT_FOUND] }
+    Conflict:
+      description: >-
+        POS_INSTALLATION_UNAVAILABLE cubre identidad, traslado o incompatibilidad de reintento de alta con una única respuesta genérica.
+        POS_PROOF_INVALID cubre una prueba inválida de mutación. POS_CONFLICT se reserva para conflictos de ciclo de vida de recursos locales ya autorizados.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [POS_CONFLICT, POS_INSTALLATION_UNAVAILABLE, POS_PROOF_INVALID] }
+    Stale:
+      description: Precondición obsoleta.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [PRECONDITION_FAILED] }
+    MissingCondition:
+      description: Precondición obligatoria.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [PRECONDITION_REQUIRED] }
+    RateLimited:
+      description: Límite de intentos.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+        Retry-After:
+          schema: { type: integer, minimum: 1 }
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [RATE_LIMITED] }
+    Unavailable:
+      description: Servicio o credenciales temporalmente indisponibles.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [SERVICE_UNAVAILABLE] }
+    Unsupported:
+      description: Formato de entrada incompatible.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [code]
+            properties:
+              code: { type: string, enum: [UNSUPPORTED_MEDIA_TYPE] }
+  schemas:
+    Terminal:
+      type: object
+      required: [id, installationId, keySha256, credentialGeneration, name, state, cashRegisterId, onlineConfigured, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        state: { type: string, enum: [PENDING, AUTHORIZED, REVOKED] }
+        cashRegisterId: { type: string, format: uuid, nullable: true }
+        onlineConfigured:
+          description: Estado AUTHORIZED de configuración. Solo CHECK con prueba fresca acredita elegibilidad.
+          type: boolean
+        installationId: { type: string, format: uuid }
+        keySha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        credentialGeneration:
+          type: string
+          pattern: '^[1-9][0-9]*$'
+          description: Generación de credencial activa o histórica congelada al revocar.
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    OperatorTerminal:
+      type: object
+      additionalProperties: false
+      required: [id, name, cashRegisterId]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        cashRegisterId: { type: string, format: uuid }
+    TerminalPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            oneOf:
+              - $ref: '#/components/schemas/Terminal'
+              - $ref: '#/components/schemas/OperatorTerminal'
+        nextCursor: { type: string, nullable: true }
+    Proof:
+      type: object
+      additionalProperties: false
+      required: [challengeId, signature]
+      properties:
+        challengeId: { type: string, format: uuid }
+        signature:
+          description: Firma ES256 en formato r || s, base64url sin relleno.
+          type: string
+          pattern: '^[A-Za-z0-9_-]{86}$'
+    ChallengeCommand:
+      oneOf:
+        - $ref: '#/components/schemas/EnrollChallenge'
+        - $ref: '#/components/schemas/ResumeEnrollChallenge'
+        - $ref: '#/components/schemas/AuthorizeChallenge'
+        - $ref: '#/components/schemas/RotateChallenge'
+        - $ref: '#/components/schemas/EligibilityChallenge'
+    EnrollChallenge:
+      type: object
+      additionalProperties: false
+      required: [purpose, name, installationId, publicKey]
+      properties:
+        purpose: { type: string, enum: [ENROLL] }
+        name:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Nombre sin controles ISO. Se normaliza con NFC y String.strip() y se exige que quede entre 1 y 120 puntos de código.
+        installationId: { type: string, format: uuid }
+        publicKey:
+          $ref: '#/components/schemas/PublicKey'
+    ResumeEnrollChallenge:
+      type: object
+      additionalProperties: false
+      required: [purpose, intentId]
+      properties:
+        purpose: { type: string, enum: [ENROLL] }
+        intentId: { type: string, format: uuid }
+    PublicKey:
+      type: string
+      description: Punto P-256 SEC1 sin comprimir, base64url canónico sin relleno.
+      pattern: '^[A-Za-z0-9_-]{87}$'
+    AuthorizeChallenge:
+      type: object
+      additionalProperties: false
+      required: [purpose, terminalId, cashRegisterId]
+      properties:
+        purpose: { type: string, enum: [AUTHORIZE] }
+        terminalId: { type: string, format: uuid }
+        cashRegisterId: { type: string, format: uuid }
+    RotateChallenge:
+      type: object
+      additionalProperties: false
+      required: [purpose, terminalId, candidatePublicKey]
+      properties:
+        purpose: { type: string, enum: [ROTATE] }
+        terminalId: { type: string, format: uuid }
+        candidatePublicKey:
+          $ref: '#/components/schemas/PublicKey'
+    EligibilityChallenge:
+      type: object
+      additionalProperties: false
+      required: [purpose, terminalId]
+      properties:
+        purpose: { type: string, enum: [CHECK] }
+        terminalId: { type: string, format: uuid }
+    Challenge:
+      type: object
+      required: [challengeId, signingInput, expiresAt]
+      properties:
+        challengeId: { type: string, format: uuid }
+        signingInput:
+          description: Bytes UTF-8 JCS con compromiso de contexto, en base64url sin relleno.
+          type: string
+          minLength: 1
+          maxLength: 4096
+          pattern: '^[A-Za-z0-9_-]+$'
+        intentId:
+          type: string
+          format: uuid
+          description: Presente únicamente para ENROLL.
+        expiresAt:
+          type: string
+          format: date-time
+          description: Vencimiento original. Una renovación de sesión no lo amplía.
+    Enroll:
+      type: object
+      additionalProperties: false
+      required: [intentId, proof]
+      properties:
+        intentId: { type: string, format: uuid }
+        proof:
+          $ref: '#/components/schemas/Proof'
+    TerminalChange:
+      oneOf:
+        - $ref: '#/components/schemas/LinkTerminal'
+        - $ref: '#/components/schemas/AuthorizeTerminal'
+        - $ref: '#/components/schemas/RevokeTerminal'
+        - $ref: '#/components/schemas/RotateTerminal'
+      discriminator:
+        propertyName: action
+        mapping:
+          LINK: '#/components/schemas/LinkTerminal'
+          AUTHORIZE: '#/components/schemas/AuthorizeTerminal'
+          REVOKE: '#/components/schemas/RevokeTerminal'
+          ROTATE: '#/components/schemas/RotateTerminal'
+    LinkTerminal:
+      type: object
+      additionalProperties: false
+      required: [action, cashRegisterId]
+      properties:
+        action: { type: string, enum: [LINK] }
+        cashRegisterId: { type: string, format: uuid }
+    AuthorizeTerminal:
+      type: object
+      additionalProperties: false
+      required: [action, cashRegisterId, proof]
+      properties:
+        action: { type: string, enum: [AUTHORIZE] }
+        cashRegisterId: { type: string, format: uuid }
+        proof:
+          $ref: '#/components/schemas/Proof'
+    RotateTerminal:
+      type: object
+      additionalProperties: false
+      required: [action, proof, candidateSignature]
+      properties:
+        action: { type: string, enum: [ROTATE] }
+        proof:
+          $ref: '#/components/schemas/Proof'
+        candidateSignature:
+          type: string
+          description: Firma de la candidata sobre el mismo signingInput.
+          pattern: '^[A-Za-z0-9_-]{86}$'
+    RevokeTerminal:
+      type: object
+      additionalProperties: false
+      required: [action, reason]
+      properties:
+        action: { type: string, enum: [REVOKE] }
+        reason:
+          $ref: '#/components/schemas/RevocationReason'
+    RevocationReason:
+      type: string
+      description: >-
+        RETIRED y OTHER permiten nuevo enrolamiento en el último ámbito.
+        TRANSFER permite un ámbito distinto con ADMIN de destino.
+        LOST, COMPROMISED y CREDENTIAL_REPLACEMENT cierran la instalación.
+        El motivo registrado permanece inmutable.
+      enum: [LOST, RETIRED, COMPROMISED, TRANSFER, CREDENTIAL_REPLACEMENT, OTHER]
+    TerminalHistoryEvent:
+      type: object
+      required: [occurredAt, state]
+      properties:
+        occurredAt: { type: string, format: date-time }
+        state: { type: string, enum: [PENDING, AUTHORIZED, REVOKED] }
+    HistoryPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TerminalHistoryEvent'
+        nextCursor: { type: string, nullable: true }
+    PosAuditEvent:
+      type: object
+      required: [id, tenantId, storeId, terminalId, occurredAt, actorUserId, action, result, previousState, newState, previousCashRegisterId, newCashRegisterId, name, reason]
+      properties:
+        id: { type: string, format: uuid }
+        tenantId: { type: string, format: uuid }
+        storeId: { type: string, format: uuid }
+        terminalId: { type: string, format: uuid }
+        occurredAt: { type: string, format: date-time }
+        actorUserId: { type: string, format: uuid }
+        action: { type: string, enum: [ENROLLED, LINKED, RELINKED, AUTHORIZED, REVOKED, ROTATED] }
+        result: { type: string, enum: [APPLIED] }
+        previousState: { type: string, enum: [PENDING, AUTHORIZED, REVOKED], nullable: true }
+        newState: { type: string, enum: [PENDING, AUTHORIZED, REVOKED] }
+        previousCashRegisterId: { type: string, format: uuid, nullable: true }
+        newCashRegisterId: { type: string, format: uuid, nullable: true }
+        name: { type: string, maxLength: 120 }
+        reason:
+          type: string
+          enum: [LOST, RETIRED, COMPROMISED, TRANSFER, CREDENTIAL_REPLACEMENT, OTHER, null]
+          nullable: true
+    AuditPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PosAuditEvent'
+        nextCursor: { type: string, nullable: true }

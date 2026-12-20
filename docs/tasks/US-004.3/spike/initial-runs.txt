@@ -1,0 +1,33 @@
+Iteraciones del fixture, evidencia de diagnóstico.
+
+1. Chrome headless en entorno restringido antes de mejorar transporte HTTPS.
+   Resultado: exit 1, TimeoutError, S-01–S-10 NOT RUN. Limpieza temporal completada.
+2. Mismo intento con permiso de ejecución ampliado.
+   Resultado: exit 1, TimeoutError, S-01–S-10 NOT RUN. Limpieza temporal completada.
+3. Intento con diagnóstico de etapa.
+   Resultado: exit 1, TimeoutError en CHROME_HTTPS_NAVIGATION; S-01–S-10 NOT RUN.
+   El perfil Chrome arrancó, pero el fixture no quedó listo en la pestaña.
+4. Fixture con preflight HTTPS, servidor concurrente y navegación DOM-ready sin proxy.
+   Windows 11 25H2 build 26200, Chrome/158.0.8127.89 headless, Java 21.0.11, Node 24.21.0,
+   Playwright 1.65.1. Exit 0. S-01–S-09 PASS; S-10 NOT RUN (modo headless).
+5. Variante --pwa del mismo fixture del punto 4.
+   S-01–S-09 PASS; S-10 FAIL, exit 1.
+   Chrome devolvió éxito de instalación CDP. La verificación o limpieza de la ventana
+   instalada falló con el resultado agregado INSTALLED_PWA_VERIFICATION_OR_CLEANUP_FAILED.
+   El runner confirmó la limpieza del directorio temporal. Esa variante no acredita
+   persistencia en una PWA real.
+
+SHA-256 del runner de los puntos 4 y 5:
+6E40C4EF425BAC3D057CCB53E2253379FBE9034538169243031DCFA0BF679619
+
+
+6. Variante --pwa con ajuste de preferencia standalone y búsqueda del target en Playwright.
+   S-01–S-09 PASS; S-10 FAIL en PWA_TARGET, exit 1. CDP confirmó desinstalación de
+   la PWA sintética y el runner confirmó la limpieza del directorio temporal.
+
+7. Variante --pwa con Target.attachToTarget directamente sobre el target CDP.
+   S-01–S-09 PASS; S-10 FAIL en PWA_NAVIGATION, exit 1. Instalación, preferencia
+   standalone, lanzamiento y adjunción al target fueron aceptados. La evaluación de
+   disponibilidad del fixture falló. CDP confirmó desinstalación y el runner
+   confirmó limpieza del directorio temporal.
+   SHA-256 del runner: B39DE90844B7D535C40F6F61CB5A3122809D9C797A2BA79E92F01A28DD523A50

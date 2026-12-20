@@ -23,7 +23,9 @@ FROM (VALUES ('commerce_app'), ('commerce_migrator'), ('commerce_operator'),
              ('commerce_tenant_discovery'), ('commerce_tenant_mutator'),
              ('commerce_operational_reader'), ('commerce_operational_writer'),
              ('commerce_operational_identity'), ('commerce_operational_membership'),
-             ('commerce_cash_register_reader'), ('commerce_cash_register_writer')) AS required(role_name)
+             ('commerce_cash_register_reader'), ('commerce_cash_register_writer'),
+             ('commerce_pos_reader'), ('commerce_pos_writer'), ('commerce_pos_registry'),
+             ('commerce_pos_session_guard'), ('commerce_pos_cash_guard')) AS required(role_name)
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = required.role_name)
 \gexec
 
@@ -41,6 +43,11 @@ ALTER ROLE commerce_operational_identity NOLOGIN NOSUPERUSER NOCREATEDB NOCREATE
 ALTER ROLE commerce_operational_membership NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE commerce_cash_register_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 ALTER ROLE commerce_cash_register_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_pos_reader NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_pos_writer NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_pos_registry NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_pos_session_guard NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+ALTER ROLE commerce_pos_cash_guard NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
 
 DO $$
 BEGIN
@@ -51,18 +58,21 @@ BEGIN
                                  'commerce_tenant_mutator', 'commerce_migrator', 'commerce_operational_reader',
                                  'commerce_operational_writer', 'commerce_operational_identity',
                                  'commerce_operational_membership', 'commerce_cash_register_reader',
-                                 'commerce_cash_register_writer')
+                                 'commerce_cash_register_writer', 'commerce_pos_reader', 'commerce_pos_writer', 'commerce_pos_registry',
+                                 'commerce_pos_session_guard', 'commerce_pos_cash_guard')
           AND NOT (member.rolname = 'commerce_migrator'
                    AND granted.rolname IN ('commerce_tenant_discovery', 'commerce_tenant_mutator',
                                           'commerce_operational_reader', 'commerce_operational_writer',
                                           'commerce_operational_identity', 'commerce_operational_membership',
-                                          'commerce_cash_register_reader', 'commerce_cash_register_writer'))
+                                          'commerce_cash_register_reader', 'commerce_cash_register_writer', 'commerce_pos_reader', 'commerce_pos_writer', 'commerce_pos_registry',
+                                 'commerce_pos_session_guard', 'commerce_pos_cash_guard'))
     ) OR EXISTS (
         SELECT 1 FROM pg_auth_members m JOIN pg_roles member ON member.oid = m.member
         JOIN pg_roles granted ON granted.oid = m.roleid
         WHERE granted.rolname IN ('commerce_operational_reader', 'commerce_operational_writer',
                                   'commerce_operational_identity', 'commerce_operational_membership',
-                                  'commerce_cash_register_reader', 'commerce_cash_register_writer')
+                                  'commerce_cash_register_reader', 'commerce_cash_register_writer', 'commerce_pos_reader', 'commerce_pos_writer', 'commerce_pos_registry',
+                                 'commerce_pos_session_guard', 'commerce_pos_cash_guard')
           AND (member.rolname <> 'commerce_migrator' OR m.admin_option OR m.inherit_option OR NOT m.set_option)
     ) OR EXISTS (
         SELECT 1 FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid
@@ -81,6 +91,8 @@ GRANT commerce_operational_reader, commerce_operational_writer, commerce_operati
     commerce_operational_membership TO commerce_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 GRANT commerce_cash_register_reader, commerce_cash_register_writer TO commerce_migrator
     WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
+GRANT commerce_pos_reader, commerce_pos_writer, commerce_pos_registry, commerce_pos_session_guard,
+    commerce_pos_cash_guard TO commerce_migrator WITH ADMIN FALSE, INHERIT FALSE, SET TRUE;
 SELECT format('GRANT CREATE ON DATABASE %I TO commerce_migrator', current_database())
 \gexec
 SELECT format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database())

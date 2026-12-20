@@ -1,6 +1,13 @@
 package com.commercesaas.tenancy;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.util.UUID;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -15,9 +22,11 @@ import com.github.dockerjava.api.model.Ports;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.FlywayException;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
@@ -33,10 +42,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class TenantIsolationIT {
     @Container
     static final PostgreSQLContainer<?> POSTGRES = DatabaseRoles.configure(new PostgreSQLContainer<>(
-            DockerImageName.parse(System.getProperty("postgres.test.image", "postgres:16-alpine"))
+            DockerImageName.parse(System.getProperty("postgres.test.image", "postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"))
                     .asCompatibleSubstituteFor("postgres"))
             .withCreateContainerCmdModifier(command -> command.getHostConfig().withPortBindings(
                     new PortBinding(Ports.Binding.bindIpAndPort("127.0.0.1", 0), ExposedPort.tcp(5432)))));
+    @TempDir static Path migrationFixture;
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static HikariDataSource pool;
     private static JdbcTemplate runtime;
     private static JdbcTemplate operator;
@@ -114,13 +126,54 @@ class TenantIsolationIT {
                 "ASSIGN", "RESPONSABLE_SUCURSAL", null);
         String v6Tag = operationalEtag(legacyTenant, legacyStore, existing, legacyMember);
         var v6Audit = inspector.queryForList("SELECT * FROM commerce.store_operational_audit ORDER BY id");
+        assertEquals(1, Flyway.configure().dataSource(migrator).target("7").load().migrate().migrationsExecuted);
+        createRegister(legacyTenant, legacyStore, existing, "PREV8", "Caja previa a V8");
+        var legacyRegisters = inspector.queryForList("SELECT * FROM commerce.store_cash_register ORDER BY id");
+        var legacyAudit = inspector.queryForList("SELECT * FROM commerce.store_cash_register_audit ORDER BY id");
+        var checksums = migrationChecksums();
+        String currentCashDefinition = cashDefinition();
+        try (var migrations = Files.list(Path.of("src/main/resources/db/migration"))) {
+            for (Path migration : migrations.toList()) {
+                Path copy = migrationFixture.resolve(migration.getFileName());
+                if (migration.getFileName().toString().startsWith("V8__")) {
+                    Files.writeString(copy, Files.readString(migration) + "\nSELECT 1 / 0;\n");
+                } else {
+                    Files.copy(migration, copy);
+                }
+            }
+        }
+        var failing = Flyway.configure().dataSource(migrator)
+                .locations("filesystem:" + migrationFixture.toAbsolutePath()).load();
+        var rollback = assertThrows(FlywayException.class, failing::migrate);
+        assertTrue(rollback.getMessage().contains("22012"), rollback::getMessage);
+        assertNull(inspector.queryForObject("SELECT to_regclass('commerce.pos_terminal')::text", String.class));
+        assertEquals(currentCashDefinition, cashDefinition());
+        assertEquals(checksums, migrationChecksums());
+
         var flyway = Flyway.configure().dataSource(migrator).load();
         assertEquals(1, flyway.migrate().migrationsExecuted);
         assertEquals(0, flyway.migrate().migrationsExecuted);
+        assertEquals(checksums, migrationChecksums());
+        assertEquals(legacyRegisters, inspector.queryForList("SELECT * FROM commerce.store_cash_register ORDER BY id"));
+        assertEquals(legacyAudit, inspector.queryForList("SELECT * FROM commerce.store_cash_register_audit ORDER BY id"));
         assertEquals(before, v5Snapshot(legacyTenant, legacySibling));
         assertEquals(v6Tag, operationalEtag(legacyTenant, legacyStore, existing, legacyMember));
         assertEquals(v6Audit, inspector.queryForList("SELECT * FROM commerce.store_operational_audit ORDER BY id"));
         assertEquals("RESPONSABLE_SUCURSAL", operationalRole(legacyTenant, legacyStore, legacyMember));
+    }
+
+    private static List<Map<String, Object>> migrationChecksums() {
+        return inspector.queryForList("""
+                SELECT version, checksum FROM public.flyway_schema_history
+                WHERE version IN ('1','2','3','4','5','6','7') ORDER BY installed_rank
+                """);
+    }
+
+    private static String cashDefinition() {
+        return inspector.queryForObject("""
+                SELECT pg_get_functiondef(
+                    'commerce.change_cash_register(uuid,uuid,uuid,text,text,text,text)'::regprocedure)
+                """, String.class);
     }
 
     private static List<List<Map<String, Object>>> v5Snapshot(UUID first, UUID second) {
@@ -820,7 +873,7 @@ class TenantIsolationIT {
                 ORDER BY proname
                 """, String.class));
         assertEquals(List.of("cash_register_audit_insert", "cash_register_audit_select",
-                "cash_register_insert", "cash_register_select", "cash_register_update"),
+                "cash_register_insert", "cash_register_select", "cash_register_update", "pos_read_register"),
                 inspector.queryForList("""
                         SELECT policyname FROM pg_policies WHERE schemaname = 'commerce'
                           AND tablename IN ('store_cash_register', 'store_cash_register_audit') ORDER BY policyname
@@ -851,6 +904,10 @@ class TenantIsolationIT {
                     'commerce.store_cash_register_audit','SELECT')
                   AND NOT has_function_privilege('commerce_cash_register_writer',
                     'commerce.list_cash_register_audit(uuid,uuid,timestamptz,uuid,integer)','EXECUTE')
+                  AND has_column_privilege('commerce_pos_reader','commerce.store_cash_register','state','SELECT')
+                  AND NOT has_any_column_privilege('commerce_pos_reader','commerce.store_cash_register','UPDATE')
+                  AND has_column_privilege('commerce_pos_writer','commerce.store_cash_register','state','SELECT')
+                  AND NOT has_any_column_privilege('commerce_pos_writer','commerce.store_cash_register','UPDATE')
                   AND has_column_privilege('commerce_cash_register_writer','commerce.store_cash_register','name','UPDATE')
                   AND NOT has_column_privilege('commerce_cash_register_writer','commerce.store_cash_register','code','UPDATE')
                 """, Boolean.class));
@@ -1472,6 +1529,375 @@ class TenantIsolationIT {
             assertTrue(audit.getFirst().contains("Nueva"));
         }
     }
+
+    @Test
+    void posDatabaseConsumesProofAtomicallyAndProtectsV7CashMutation() {
+        PosScope scope = posScope();
+        UUID register = (UUID) createRegister(scope.tenant(), scope.store(), scope.actor(), "POS", "Caja POS").get("register_id");
+        JsonNode enrollment = posIssueEnrollment(scope, UUID.randomUUID(), posFixtureKey());
+        ObjectNode begin = posProof("ENROLL", enrollment);
+        UUID terminal = UUID.fromString(pos(scope, "APPLY", begin).get("id").asText());
+        JsonNode authorize = pos(scope, "ISSUE", posIssue("AUTHORIZE")
+                .put("terminalId", terminal.toString()).put("cashRegisterId", register.toString()));
+        ObjectNode mutation = posProof("AUTHORIZE", authorize).put("cashRegisterId", register.toString());
+
+        // Fail at the audit insert after changing the terminal. Roll back the temporary test
+        // constraint in the same synthetic transaction so retry can use the original challenge.
+        var inspectorTx = new TransactionTemplate(new DataSourceTransactionManager(inspector.getDataSource()));
+        assertSqlState("23514", () -> inspectorTx.executeWithoutResult(status -> {
+            inspector.execute("ALTER TABLE commerce.pos_audit_event ADD CONSTRAINT pos_test_audit_failure "
+                    + "CHECK (terminal_id <> '" + terminal + "'::uuid) NOT VALID");
+            inspector.execute("SET LOCAL ROLE commerce_app");
+            invokePos(inspector, scope, "APPLY", mutation);
+        }));
+        assertEquals("PENDING", inspector.queryForObject("SELECT state FROM commerce.pos_terminal WHERE id = ?",
+                String.class, terminal));
+        assertEquals(1L, posAuditCount(terminal));
+        assertEquals(204, pos(scope, "APPLY", mutation).get("status").asInt());
+        assertSqlState("P2086", () -> pos(scope, "APPLY", mutation));
+        assertEquals(2L, posAuditCount(terminal));
+
+        String tag = registerTag(scope.tenant(), scope.store(), scope.actor(), register);
+        assertSqlState("P2025", () -> changeRegister(scope.tenant(), scope.store(), scope.actor(),
+                register, "RETIRE", "OTHER", null));
+        assertSqlState("P2028", () -> changeRegister(scope.tenant(), scope.store(), scope.actor(),
+                register, "RETIRE", "OTHER", tag));
+        assertEquals(1, cashAudit(scope.tenant(), scope.store(), scope.actor()).size());
+
+        JsonNode check = pos(scope, "ISSUE", posIssue("CHECK").put("terminalId", terminal.toString()));
+        assertEquals(204, pos(scope, "APPLY", posProof("CHECK", check)).get("status").asInt());
+        assertSqlState("P2084", () -> pos(scope, "APPLY", posProof("CHECK", check)));
+        assertEquals(204, pos(scope, "APPLY", JSON.createObjectNode().put("action", "REVOKE")
+                .put("terminalId", terminal.toString()).put("reason", "COMPROMISED")).get("status").asInt());
+        assertSqlState("P2084", () -> pos(scope, "ISSUE", posIssue("CHECK").put("terminalId", terminal.toString())));
+        changeRegister(scope.tenant(), scope.store(), scope.actor(), register, "RETIRE", "OTHER", tag);
+
+        assertSqlState("42501", () -> runtime.queryForObject("SELECT count(*) FROM commerce.pos_terminal", Long.class));
+        assertSqlState("42501", () -> runtime.execute("SET ROLE commerce_pos_writer"));
+        assertSqlState("42501", () -> runtime.queryForObject("SELECT commerce.pos_installation_get(?)::text",
+                String.class, UUID.randomUUID()));
+        assertEquals(4L, inspector.queryForObject("""
+                SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'commerce' AND c.relname IN
+                    ('pos_terminal', 'pos_audit_event', 'pos_enrollment_intent', 'pos_challenge')
+                    AND c.relrowsecurity AND c.relforcerowsecurity
+                """, Long.class));
+        assertNull(runtime.queryForObject("SELECT nullif(current_setting('commerce.actor_id', true), '')", String.class));
+    }
+
+    @Test
+    void posEnrollmentSerializesAnInstallationAcrossTenantsAndEquivalentIntents() throws Exception {
+        PosScope first = posScope();
+        PosScope second = posScope();
+        UUID installation = UUID.randomUUID();
+        String key = posFixtureKey();
+        ObjectNode origin = posProof("ENROLL", posIssueEnrollment(first, installation, key));
+        ObjectNode equivalent = posProof("ENROLL", posIssueEnrollment(first, installation, key));
+        ObjectNode conflict = posProof("ENROLL", posIssueEnrollment(second, installation, key));
+
+        var remote = runtimeConnection();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var waiter = new CompletableFuture<Integer>();
+            var signup = transaction.execute(status -> {
+                JsonNode confirmed = invokePos(runtime, first, "APPLY", origin);
+                assertEquals(201, confirmed.get("status").asInt());
+                var pending = executor.submit(() -> remote.tx().execute(ignored -> {
+                    waiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return invokePos(remote.jdbc(), second, "APPLY", conflict);
+                }));
+                awaitPosLock(waiter, "advisory");
+                return Map.entry(confirmed, pending);
+            });
+            assertWaitingFailure("P2085", signup.getValue());
+            UUID terminal = UUID.fromString(signup.getKey().get("id").asText());
+            JsonNode repeated = pos(first, "APPLY", equivalent);
+            assertEquals(200, repeated.get("status").asInt());
+            assertEquals(terminal.toString(), repeated.get("id").asText());
+            assertEquals(1L, posAuditCount(terminal));
+            assertSqlState("P2084", () -> pos(second, "DETAIL", JSON.createObjectNode()
+                    .put("terminalId", terminal.toString())));
+        }
+    }
+
+    @Test
+    void posReservesSamePublicKeyAcrossDifferentInstallationTransactions() throws Exception {
+        PosScope first = posScope();
+        PosScope second = posScope();
+        String sameKey = posFixtureKey();
+        ObjectNode winner = posProof("ENROLL", posIssueEnrollment(first, UUID.randomUUID(), sameKey));
+        ObjectNode loser = posProof("ENROLL", posIssueEnrollment(second, UUID.randomUUID(), sameKey));
+        var remote = runtimeConnection();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var waiter = new CompletableFuture<Integer>();
+            var blocked = transaction.execute(status -> {
+                assertEquals(201, invokePos(runtime, first, "APPLY", winner).get("status").asInt());
+                var pending = executor.submit(() -> remote.tx().execute(ignored -> {
+                    waiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    return invokePos(remote.jdbc(), second, "APPLY", loser);
+                }));
+                awaitPosLock(waiter, "transactionid");
+                return pending;
+            });
+            assertWaitingFailure("P2085", blocked);
+        }
+        assertEquals(1L, inspector.queryForObject("""
+                SELECT count(*) FROM commerce.pos_installation_key WHERE public_key = ?
+                """, Long.class, Base64.getUrlDecoder().decode(sameKey)));
+    }
+
+    @Test
+    void posAuthorizationAndReassignmentSerializeAgainstCashRetirementInBothOrders() throws Exception {
+        PosScope scope = posScope();
+        var remote = runtimeConnection();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (boolean reassign : List.of(false, true)) {
+                for (boolean posFirst : List.of(true, false)) {
+                    checkPosCashRace(scope, remote, executor, reassign, posFirst);
+                }
+            }
+        }
+    }
+
+    private static void checkPosCashRace(PosScope scope, RuntimeConnection remote,
+                                         java.util.concurrent.ExecutorService executor,
+                                         boolean reassign, boolean posFirst) throws Exception {
+        UUID register = (UUID) createRegister(scope.tenant(), scope.store(), scope.actor(),
+                "RACE" + reassign + posFirst, "Caja POS").get("register_id");
+        JsonNode enrollment = posIssueEnrollment(scope, UUID.randomUUID(), posFixtureKey());
+        String terminal = pos(scope, "APPLY", posProof("ENROLL", enrollment)).get("id").asText();
+        UUID original = reassign ? (UUID) createRegister(scope.tenant(), scope.store(), scope.actor(),
+                "ORIG" + posFirst, "Caja previa").get("register_id") : null;
+        if (reassign) {
+            assertEquals(204, pos(scope, "APPLY", posAuthorization(scope, terminal, original)).path("status").asInt());
+        }
+        ObjectNode authorization = posAuthorization(scope, terminal, register);
+        String tag = registerTag(scope.tenant(), scope.store(), scope.actor(), register);
+        var waiter = new CompletableFuture<Integer>();
+        var blocked = transaction.execute(status -> {
+            if (posFirst) {
+                assertEquals(204, invokePos(runtime, scope, "APPLY", authorization).path("status").asInt());
+            } else {
+                operationalContext(scope.tenant(), scope.store(), scope.actor());
+                invokeCashRegisterChange(runtime, scope.tenant(), scope.store(), register, "RETIRE", "OTHER", tag);
+            }
+            var pending = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                operationalContext(remote.jdbc(), scope.tenant(), scope.store(), scope.actor());
+                waiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                if (posFirst) {
+                    invokeCashRegisterChange(remote.jdbc(), scope.tenant(), scope.store(), register, "RETIRE", "OTHER", tag);
+                } else {
+                    invokePos(remote.jdbc(), scope, "APPLY", authorization);
+                }
+            }));
+            awaitPosLock(waiter, "advisory");
+            return pending;
+        });
+        assertWaitingFailure(posFirst ? "P2028" : "P2087", blocked);
+        assertEquals(posFirst || reassign ? "AUTHORIZED" : "PENDING", inspector.queryForObject(
+                "SELECT state FROM commerce.pos_terminal WHERE id = ?", String.class, UUID.fromString(terminal)));
+        assertEquals(posFirst ? register : original, inspector.queryForObject(
+                "SELECT cash_register_id FROM commerce.pos_terminal WHERE id = ?", UUID.class, UUID.fromString(terminal)));
+        assertEquals(posFirst ? "ACTIVE" : "RETIRED", inspector.queryForObject(
+                "SELECT state FROM commerce.store_cash_register WHERE id = ?", String.class, register));
+    }
+
+    private static ObjectNode posAuthorization(PosScope scope, String terminal, UUID register) {
+        return posProof("AUTHORIZE", pos(scope, "ISSUE", posIssue("AUTHORIZE")
+                .put("terminalId", terminal).put("cashRegisterId", register.toString())))
+                .put("cashRegisterId", register.toString());
+    }
+
+    @Test
+    void posRevocationReasonControlsReenrollmentAndTransfer() {
+        PosScope origin = posScope();
+        PosScope destination = posScope();
+        UUID installation = UUID.randomUUID();
+        String key = posFixtureKey();
+        String first = pos(origin, "APPLY", posProof("ENROLL", posIssueEnrollment(origin, installation, key)))
+                .get("id").asText();
+
+        posRevoke(origin, first, "RETIRED");
+        assertSqlState("P2085", () -> pos(destination, "APPLY",
+                posProof("ENROLL", posIssueEnrollment(destination, installation, key))));
+        String again = pos(origin, "APPLY", posProof("ENROLL", posIssueEnrollment(origin, installation, key)))
+                .get("id").asText();
+        assertNotEquals(first, again);
+        posRevoke(origin, again, "OTHER");
+        String transferSource = pos(origin, "APPLY", posProof("ENROLL", posIssueEnrollment(origin, installation, key)))
+                .get("id").asText();
+        posRevoke(origin, transferSource, "TRANSFER");
+        assertSqlState("P2085", () -> pos(origin, "APPLY",
+                posProof("ENROLL", posIssueEnrollment(origin, installation, key))));
+        String transferred = pos(destination, "APPLY",
+                posProof("ENROLL", posIssueEnrollment(destination, installation, key))).get("id").asText();
+        assertNotEquals(transferSource, transferred);
+        assertEquals("REVOKED", pos(origin, "DETAIL", JSON.createObjectNode().put("terminalId", transferSource))
+                .path("terminal").path("state").asText());
+        posRevoke(destination, transferred, "LOST");
+        assertSqlState("P2085", () -> pos(destination, "APPLY",
+                posProof("ENROLL", posIssueEnrollment(destination, installation, key))));
+    }
+
+    @Test
+    void posSessionGuardSerializesLogoutInBothOrdersAndChecksOwnerAndDeadline() throws Exception {
+        var remote = runtimeConnection();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (boolean posFirst : List.of(true, false)) {
+                PosScope scope = posScope();
+                String terminal = pos(scope, "APPLY", posProof("ENROLL",
+                        posIssueEnrollment(scope, UUID.randomUUID(), posFixtureKey()))).get("id").asText();
+                ObjectNode detail = JSON.createObjectNode().put("terminalId", terminal);
+                var waiter = new CompletableFuture<Integer>();
+                var pending = transaction.execute(status -> {
+                    if (posFirst) {
+                        invokePos(runtime, scope, "DETAIL", detail);
+                    } else {
+                        deleteFixtureSession(runtime, scope);
+                    }
+                    var blocked = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                        waiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                        if (posFirst) {
+                            deleteFixtureSession(remote.jdbc(), scope);
+                        } else {
+                            invokePos(remote.jdbc(), scope, "DETAIL", detail);
+                        }
+                    }));
+                    awaitPosLock(waiter, "transactionid");
+                    return blocked;
+                });
+                if (posFirst) {
+                    pending.get(10, TimeUnit.SECONDS);
+                } else {
+                    assertWaitingFailure("P2081", pending);
+                }
+                assertSqlState("P2081", () -> pos(scope, "DETAIL", detail));
+            }
+
+            PosScope scope = posScope();
+            PosScope wrong = new PosScope(user(), scope.tenant(), scope.store(), scope.sessionId(), scope.deadline());
+            assertSqlState("P2081", () -> pos(wrong, "ACCESS", JSON.createObjectNode().put("mode", "READ")));
+            String terminal = pos(scope, "APPLY", posProof("ENROLL",
+                    posIssueEnrollment(scope, UUID.randomUUID(), posFixtureKey()))).get("id").asText();
+            ObjectNode detail = JSON.createObjectNode().put("terminalId", terminal);
+            var waiter = new CompletableFuture<Integer>();
+            var expiring = new PosScope(scope.actor(), scope.tenant(), scope.store(), scope.sessionId(),
+                    System.currentTimeMillis() + 2500);
+            var pending = transaction.execute(status -> {
+                runtime.update("UPDATE commerce.spring_session SET expiry_time = expiry_time WHERE session_id = ?",
+                        scope.sessionId());
+                var blocked = executor.submit(() -> remote.tx().executeWithoutResult(ignored -> {
+                    waiter.complete(remote.jdbc().queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    invokePos(remote.jdbc(), expiring, "DETAIL", detail);
+                }));
+                awaitPosLock(waiter, "transactionid");
+                try {
+                    Thread.sleep(java.time.Duration.ofMillis(Math.max(0, expiring.deadline() - System.currentTimeMillis() + 30)));
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    fail(error);
+                }
+                return blocked;
+            });
+            assertWaitingFailure("P2081", pending);
+        }
+    }
+
+    private static void deleteFixtureSession(JdbcTemplate jdbc, PosScope scope) {
+        assertEquals(1, jdbc.update("DELETE FROM commerce.spring_session WHERE session_id = ?", scope.sessionId()));
+    }
+
+    private static void posRevoke(PosScope scope, String terminal, String reason) {
+        assertEquals(204, pos(scope, "APPLY", JSON.createObjectNode().put("action", "REVOKE")
+                .put("terminalId", terminal).put("reason", reason)).get("status").asInt());
+    }
+
+
+    private static void awaitPosLock(CompletableFuture<Integer> waiter, String event) {
+        int pid = waiter.orTimeout(5, TimeUnit.SECONDS).join();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (Boolean.TRUE.equals(inspector.queryForObject("""
+                    SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                        WHERE pid = ? AND wait_event_type = 'Lock' AND wait_event = ?)
+                    """, Boolean.class, pid, event))) {
+                return;
+            }
+            Thread.yield();
+        }
+        fail("Expected PostgreSQL waiter " + event);
+    }
+
+    private static long posAuditCount(UUID terminal) {
+        return inspector.queryForObject("SELECT count(*) FROM commerce.pos_audit_event WHERE terminal_id = ?",
+                Long.class, terminal);
+    }
+
+    private static ObjectNode posIssue(String purpose) {
+        return JSON.createObjectNode().put("purpose", purpose).put("nonce", posBytes(32));
+    }
+
+    private static JsonNode posIssueEnrollment(PosScope scope, UUID installation, String key) {
+        return pos(scope, "ISSUE", posIssue("ENROLL").put("installationId", installation.toString())
+                .put("name", "Terminal de prueba").put("publicKey", key));
+    }
+
+    private static ObjectNode posProof(String action, JsonNode issued) {
+        JsonNode context = issued.get("context");
+        ObjectNode proof = JSON.createObjectNode().put("action", action)
+                .put("challengeId", context.get("challengeId").asText());
+        for (String id : List.of("intentId", "terminalId")) {
+            if (!context.get(id).isNull()) {
+                proof.put(id, context.get(id).asText());
+            }
+        }
+        return proof;
+    }
+
+    private static String posFixtureKey() {
+        // SQL tests exercise the trusted Java boundary using a syntactically valid point representation.
+        byte[] bytes = new byte[65];
+        RANDOM.nextBytes(bytes);
+        bytes[0] = 4;
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static String posBytes(int length) {
+        byte[] bytes = new byte[length];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    private static PosScope posScope() {
+        UUID actor = user();
+        UUID tenant = tenant(actor);
+        UUID store = operationalStore(tenant, actor);
+        String session = UUID.randomUUID().toString();
+        long now = System.currentTimeMillis();
+        inspector.update("""
+                INSERT INTO commerce.spring_session(primary_id, session_id, creation_time, last_access_time,
+                    max_inactive_interval, expiry_time, principal_name)
+                VALUES (?, ?, ?, ?, 1800, ?, ?)
+                """, UUID.randomUUID().toString(), session, now, now, now + 1_800_000, actor.toString());
+        return new PosScope(actor, tenant, store, session, now + 1_800_000);
+    }
+
+    private static JsonNode pos(PosScope scope, String operation, ObjectNode input) {
+        return transaction.execute(status -> invokePos(runtime, scope, operation, input));
+    }
+
+    private static JsonNode invokePos(JdbcTemplate jdbc, PosScope scope, String operation, ObjectNode input) {
+        String response = jdbc.queryForObject(
+                "SELECT commerce.pos_command(?, ?, ?, ?, ?, ?, ?, ?::jsonb)::text", String.class,
+                scope.actor(), scope.tenant(), scope.store(), scope.sessionId(), scope.deadline(),
+                "test:" + scope.sessionId(), operation, input.toString());
+        try {
+            return JSON.readTree(response);
+        } catch (java.io.IOException failure) {
+            throw new IllegalStateException("Invalid POS database response", failure);
+        }
+    }
+
+    private record PosScope(UUID actor, UUID tenant, UUID store, String sessionId, long deadline) { }
 
     private static void applyCashRegisterAccessTransition(JdbcTemplate jdbc, UUID tenant, UUID admin,
                                                           UUID actor, String transition) {

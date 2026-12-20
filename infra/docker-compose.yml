@@ -1,7 +1,7 @@
 name: sf-commerce-saas
 services:
   postgres:
-    image: postgres:16-alpine@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d
+    image: postgres:16.16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_DB: appdb
       POSTGRES_USER: appuser
@@ -17,7 +17,7 @@ services:
       retries: 10
   keycloak:
     profiles: ["auth"]
-    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    image: quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222
     command: ["start-dev", "--import-realm"]
     environment:
       KC_HOSTNAME: "https://localhost${COMMERCE_TEST_KEYCLOAK_PORT_SUFFIX-:${COMMERCE_TEST_KEYCLOAK_PORT:-18443}}"

@@ -36,6 +36,7 @@ class CashRegisterErrors {
                     case "P2025" -> error(428, "PRECONDITION_REQUIRED");
                     case "P2026" -> error(409, "CASH_REGISTER_RETIRED");
                     case "P2027" -> error(409, "CASH_REGISTER_RETIRE_REASON_MISMATCH");
+                    case "P2028" -> error(409, "CASH_REGISTER_HAS_AUTHORIZED_TERMINALS");
                     default -> error(503, "SERVICE_UNAVAILABLE");
                 };
             }

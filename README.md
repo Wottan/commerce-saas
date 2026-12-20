@@ -123,3 +123,10 @@ En **Empresas**, seleccioná una empresa y abrí **Roles operativos** en la sucu
 Antes de actualizar una instalación con V6, volvé a ejecutar `infra/provision-db-roles.sql` con el administrador de PostgreSQL y las credenciales del entorno. Flyway aplica V7 en el siguiente arranque y conserva los datos existentes.
 
 En **Empresas**, seleccioná una empresa y abrí **Cajas** en la sucursal. Los permisos vigentes determinan qué cajas, acciones e historial están disponibles. Ver el [contrato HTTP](docs/architecture/openapi-us-004-2.yaml).
+## Instalaciones POS web por sucursal
+
+Antes de arrancar V8, ejecutá nuevamente el aprovisionamiento de roles con el administrador autorizado de PostgreSQL. Flyway aplica V8 en el arranque. Desde la misma instancia HTTPS, abrí **Instalaciones POS** en la sucursal para administrar o comprobar los puestos que permitan tus permisos.
+
+Configurá COMMERCE_POS_HMAC_KEY con 32 bytes aleatorios codificados en base64url sin relleno. Mantené el valor en el gestor de secretos del entorno y usá la misma clave en los procesos BFF de una instalación del servicio. Su rotación invalida retos, intenciones, etiquetas de edición y cursores previos. El servicio devuelve 503 en las rutas POS sin esta configuración. Habilitá POS después de actualizar todos los BFF y drenar solicitudes de la estrategia de sesión anterior.
+
+El verificador autenticado genera una clave efímera para su fixture aislado. Para probar reversión, suministrá COMMERCE_ROLLBACK_BASELINE_JAR con la ruta al JAR de US-004.2 verificado, ejecutá el verificador y cotejá los digests de filas. Una reversión de aplicación conserva V8 y su protección de baja de caja.
