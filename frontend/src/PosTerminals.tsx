@@ -10,7 +10,7 @@ type Role = 'ADMIN' | 'RESPONSABLE_SUCURSAL' | 'OPERADOR_CAJA'
 type State = 'PENDING' | 'AUTHORIZED' | 'REVOKED'
 type Page<T> = { items: T[]; nextCursor: string | null }
 type Terminal = { id: string; name: string; cashRegisterId: string | null }
-type ManagedTerminal = Terminal & PosCredential & { state: State }
+type ManagedTerminal = Terminal & PosCredential & { state: State; offlineDesignated: boolean }
 type Register = { id: string; code: string; name: string; state: 'ACTIVE' | 'RETIRED' }
 type History = { occurredAt: string; state: State }
 type Audit = { id: string; occurredAt: string; action: string; name: string; actorUserId: string; reason: Reason | null }
@@ -21,6 +21,7 @@ type Change = { action: 'LINK'; cashRegisterId: string }
   | { action: 'AUTHORIZE'; cashRegisterId: string; proof: Proof }
   | { action: 'ROTATE'; proof: Proof; candidateSignature: string }
   | { action: 'REVOKE'; reason: Reason }
+  | { action: 'OFFLINE_GRANT' | 'OFFLINE_WITHDRAW' }
 type ChallengeCommand = { purpose: 'ENROLL'; name: string; installationId: string; publicKey: string }
   | { purpose: 'ENROLL'; intentId: string }
   | { purpose: 'AUTHORIZE'; terminalId: string; cashRegisterId: string }
@@ -37,6 +38,7 @@ const reasonLabel: Record<Reason, string> = {
 const auditLabel: Record<string, string> = {
   ENROLLED: 'Registro', LINKED: 'Vínculo', RELINKED: 'Cambio de caja',
   AUTHORIZED: 'Autorización', REVOKED: 'Revocación', ROTATED: 'Rotación de credencial',
+  OFFLINE_GRANTED: 'Designación offline otorgada', OFFLINE_WITHDRAWN: 'Designación offline retirada',
 }
 const formatTime = new Intl.DateTimeFormat('es-AR', { dateStyle: 'short', timeStyle: 'short' })
 
@@ -210,10 +212,7 @@ export function PosTerminals({ tenant, store, csrfToken, recheckSession }: {
     })
   }
 
-  async function patch(signal: AbortSignal, target: Detail, body: Change) {
-    await tenantRequest<void>(detailPath(target.terminal.id), signal, {
-      method: 'PATCH', csrfToken, ifMatch: target.tag, body,
-    })
+  async function refreshAfterChange(signal: AbortSignal, target: Detail) {
     const fresh = await inspect(target.terminal.id, signal)
     const listing = await page<Terminal | ManagedTerminal>(path, signal)
     if (!signal.aborted) {
@@ -222,6 +221,36 @@ export function PosTerminals({ tenant, store, csrfToken, recheckSession }: {
       setAudit(undefined)
     }
     return fresh
+  }
+
+  async function patch(signal: AbortSignal, target: Detail, body: Change) {
+    await tenantRequest<void>(detailPath(target.terminal.id), signal, {
+      method: 'PATCH', csrfToken, ifMatch: target.tag, body,
+    })
+    return refreshAfterChange(signal, target)
+  }
+
+  function designate(target: Detail, action: 'OFFLINE_GRANT' | 'OFFLINE_WITHDRAW') {
+    if (role !== 'ADMIN') return
+    run(async (signal) => {
+      try {
+        await patch(signal, target, { action })
+        if (!signal.aborted) setNotice(action === 'OFFLINE_GRANT'
+          ? 'Designación offline administrativa otorgada.'
+          : 'Designación offline administrativa retirada.')
+      } catch (error) {
+        if (error instanceof TenantError && ![409, 412, 503].includes(error.status)) throw error
+        if (signal.aborted) return
+        setDetail(undefined)
+        setTerminals(undefined)
+        setHistory(undefined)
+        setAudit(undefined)
+        await refreshAfterChange(signal, target)
+        if (!signal.aborted) setNotice(error instanceof TenantError && error.status === 412
+          ? 'La instalación cambió. Revisá el estado actualizado antes de confirmar otra vez.'
+          : 'La designación no pudo confirmarse. Revisá el estado actualizado.')
+      }
+    })
   }
 
   function configure(event: FormEvent<HTMLFormElement>) {
@@ -361,7 +390,7 @@ export function PosTerminals({ tenant, store, csrfToken, recheckSession }: {
         <ul>
           {terminals.items.map((item) => (
             <li key={item.id}>
-              {item.name}{'state' in item ? ` · ${stateLabel[item.state]}` : ''}
+              {item.name}{'state' in item ? ` · ${stateLabel[item.state]} · ${item.offlineDesignated ? 'Designación offline vigente' : 'Sin designación offline'}` : ''}
               {manage && <button type="button" disabled={busy} onClick={() => {
                 setDetail(undefined)
                 setHistory(undefined)
@@ -379,6 +408,14 @@ export function PosTerminals({ tenant, store, csrfToken, recheckSession }: {
         <section aria-label={`Configuración de ${detail.terminal.name}`}>
           <h5>{detail.terminal.name}</h5>
           <p>{stateLabel[detail.terminal.state]}</p>
+          <p>{detail.terminal.offlineDesignated ? 'Designación offline vigente' : 'Sin designación offline'}</p>
+          <p>La designación es administrativa; no habilita la operación sin conexión.</p>
+          {role === 'ADMIN' && detail.terminal.state === 'AUTHORIZED' && (
+            <button type="button" disabled={busy} onClick={() => designate(detail,
+              detail.terminal.offlineDesignated ? 'OFFLINE_WITHDRAW' : 'OFFLINE_GRANT')}>
+              {detail.terminal.offlineDesignated ? 'Retirar designación offline' : 'Otorgar designación offline'}
+            </button>
+          )}
           {detail.terminal.state !== 'REVOKED' && (
             <>
               <button type="button" disabled={busy || Boolean(registers && !registers.nextCursor)}
@@ -395,6 +432,7 @@ export function PosTerminals({ tenant, store, csrfToken, recheckSession }: {
                   </label>
                   {detail.terminal.state === 'PENDING' &&
                     <button type="submit" value="LINK" disabled={busy}>Vincular caja</button>}
+                  {detail.terminal.offlineDesignated && <p>Retirá la designación antes de cambiar de caja.</p>}
                   <button type="submit" value="AUTHORIZE" disabled={busy || !detail.hasCredential}>
                     {detail.terminal.state === 'PENDING' ? 'Autorizar en línea' : 'Reasignar caja'}
                   </button>

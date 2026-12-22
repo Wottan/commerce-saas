@@ -8,6 +8,7 @@
 | --- | --- | --- | --- |
 | Acceptance and regression | | | |
 | Unit, integration and end-to-end tests | | | |
+| Integration preflight | | | |
 | Build and CI | | | |
 | Java dependency scan | | | |
 | npm dependency audit | | | |
@@ -26,6 +27,8 @@ Use PASS, FAIL, NOT RUN or NOT APPLICABLE for each row. Split rows when outcomes
 Distinguish executable checks from declarative checks and desk exercises. Record the candidate each review actually evaluated.
 
 Label each result as structural check, desk exercise or observed behavior. For a hosted CI result, record the PR head, base and executed revision. Link an existing result when it covers multiple controls.
+
+For integration preflight, record scope, whitespace findings and protected-input disposition in the preflight row. Link the existing Build and CI and GitHub Actions validation results for workflow, event, filters, ref, executed revision and required checks. Record unknown enforcement facts and their NOT RUN verification separately from observed CI success; split rows only when outcomes differ. Use the existing authorization and incident records rather than duplicating evidence.
 
 ## Incident ledger
 

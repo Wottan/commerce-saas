@@ -63,6 +63,27 @@ test('registra, autoriza, rota, recupera y revoca una instalación POS en el mis
   await expect(panel.getByRole('status')).toContainText('Caja vinculada')
   await panel.getByRole('button', { name: 'Autorizar en línea' }).click()
   await expect(panel.getByRole('status')).toContainText('Autorización en línea confirmada')
+  await panel.getByRole('button', { name: 'Otorgar designación offline' }).click()
+  await expect(panel.getByRole('status')).toContainText('Designación offline administrativa otorgada')
+  await expect(panel.getByRole('button', { name: 'Retirar designación offline' })).toBeVisible()
+  // The real security filter must reject a mutation without CSRF.
+  const withoutCsrf = await page.evaluate(async (path) => {
+    const response = await fetch(path)
+    const etag = response.headers.get('ETag')
+    if (!etag) throw new Error('Falta ETag POS.')
+    return (await fetch(path, {
+      method: 'PATCH', headers: { 'If-Match': etag, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'OFFLINE_WITHDRAW' }),
+    })).status
+  }, detail)
+  expect(withoutCsrf).toBe(403)
+  await panel.getByRole('button', { name: 'Retirar designación offline' }).click()
+  await expect(panel.getByRole('status')).toContainText('Designación offline administrativa retirada')
+  await panel.getByRole('button', { name: 'Otorgar designación offline' }).click()
+  await expect(panel.getByRole('status')).toContainText('Designación offline administrativa otorgada')
+  await panel.getByRole('button', { name: 'Consultar auditoría POS' }).click()
+  await expect(panel.getByRole('list', { name: 'Auditoría POS' })).toContainText('Designación offline otorgada')
+  await expect(panel.getByRole('list', { name: 'Auditoría POS' })).toContainText('Designación offline retirada')
   const attempt = await mutate(page, registerPath, 'PATCH', { action: 'RETIRE', reason: 'OTHER' }, true)
   expect(attempt).toEqual({ status: 409, body: { code: 'CASH_REGISTER_HAS_AUTHORIZED_TERMINALS' } })
 
@@ -90,6 +111,7 @@ test('registra, autoriza, rota, recupera y revoca una instalación POS en el mis
   await open.click()
   await panel.getByRole('button', { name: `Ver detalle de ${terminalName}` }).click()
   await expect(panel.getByRole('button', { name: 'Rotar credencial' })).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Retirar designación offline' })).toBeVisible()
   await check.click()
   await expect(panel.getByRole('status')).toContainText('Elegibilidad en línea acreditada')
 
@@ -98,5 +120,7 @@ test('registra, autoriza, rota, recupera y revoca una instalación POS en el mis
   await panel.getByRole('button', { name: 'Revocar instalación' }).click()
   await expect(panel.getByRole('status')).toContainText('Instalación revocada')
   await expect(check).toHaveCount(0)
+  await expect(panel.getByRole('button', { name: 'Retirar designación offline' })).toHaveCount(0)
+  await expect(panel.getByText('Sin designación offline', { exact: true })).toBeVisible()
   expect((await mutate(page, registerPath, 'PATCH', { action: 'RETIRE', reason: 'OTHER' }, true)).status).toBe(204)
 })

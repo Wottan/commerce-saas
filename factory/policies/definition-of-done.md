@@ -27,6 +27,16 @@ During development, run checks affected by the current change. A local release c
 
 Before recommending merge, complete the existing level 3 evidence, including remote CI. Record the PR head, base and actual revision CI executed. Verify the integrated SHA before release. The same result can support QA and independent reviews when it covers their controls. The existing action-specific decisions apply at each stage.
 
+### Integration preflight
+
+Before freezing a release candidate, reconcile staged, unstaged and relevant untracked paths with the approved scope. Check whitespace in the tracked delta and approved new text files; check the staged delta again before commit. Identify protected historical artifacts and applicable Git attributes. Preserve approved bytes and reuse their evidence when unchanged. Classify whitespace findings before correction: do not normalize protected evidence to satisfy a formatting check. Resolve affected findings or record an applicable, explicitly approved, candidate-bound exception before proceeding.
+
+Before recommending integration, identify applicable active CI workflows, events, filters, destination ref and expected tested revision. Record whether each required run is automatic or needs an authorized dispatch. Do not wait for an event that cannot trigger the workflow. Before dispatch, verify the ref still identifies the approved revision and check for an existing run with the required workflow, ref, revision and event. Reuse a valid result or follow an existing run; do not dispatch again when the outcome is uncertain. Apply the existing revision-binding and CI requirements above.
+
+Before merge, inspect effective branch protection, applicable rulesets and server-required checks using authorized read access. Record observed CI results separately from server-enforced checks. If enforcement cannot be verified, record the specific unknown fact as evidence, mark the affected verification NOT RUN and escalate before merge. Absence of server-required checks does not waive applicable CI or human approval. Do not change protection or bypass a failed required check to enable integration.
+
+Before any protected action, verify command prerequisites, identity, destination, candidate and authorization. Check native exit codes before interpreting machine-readable results; distinguish a successful empty result from a failed query. Reconcile actual repository or CI state before retrying an action with an uncertain outcome. Record the preflight in the existing gate report, link the CI evidence and authorization source, and reuse checks with unchanged material inputs.
+
 ## Incremental validation
 
 Before a costly check, verify applicable tools and versions, dependencies, authorized access, isolated resources and deadlines. Allow for setup, execution, retries if applicable, collection and cleanup within the outer deadline. Verify credential availability without printing credentials. Investigate failures with a focused experiment before restarting a suite.

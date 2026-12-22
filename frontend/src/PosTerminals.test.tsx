@@ -19,7 +19,7 @@ const local = {
 }
 const terminal = {
   id: '10000000-0000-0000-0000-000000000004', name: 'Frente', state: 'PENDING', cashRegisterId: null,
-  installationId: local.id, keySha256: local.fingerprint, credentialGeneration: '1',
+  installationId: local.id, keySha256: local.fingerprint, credentialGeneration: '1', offlineDesignated: false,
 }
 const register = { id: 'register-fixture', name: 'Caja principal', code: 'C1', state: 'ACTIVE' }
 const path = `${collection}/${terminal.id}`
@@ -132,4 +132,66 @@ test('usa If-Match al emitir y no modifica una instalación si la precondición 
   await screen.findByText('La instalación cambió. Volvé a consultar el detalle antes de confirmar.')
   expect(fetch.mock.calls.find(([, request]) => request?.method === 'PATCH')).toBeUndefined()
   expect(identity.signPosChallenge).not.toHaveBeenCalled()
+})
+
+test.each([204, 409, 412])('ADMIN designa sin prueba y refresca sin reintento (%s)', async (status) => {
+  let requests = 0
+  let reads = 0
+  let listings = 0
+  let designated = false
+  const fetch = vi.fn(async (url: string, request?: RequestInit) => {
+    if (url === `${scope}/operational-access`) return Response.json({ effectiveRole: 'ADMIN' })
+    const current = { ...terminal, state: 'AUTHORIZED', cashRegisterId: register.id, offlineDesignated: designated }
+    if (url === collection) {
+      listings++
+      return page([current])
+    }
+    if (url === path && request?.method === 'PATCH') {
+      requests++
+      expect(new Headers(request.headers).get('If-Match')).toBe(tag)
+      expect(new Headers(request.headers).get('X-CSRF-Token')).toBe('fixture')
+      expect(JSON.parse(request.body as string)).toEqual({ action: 'OFFLINE_GRANT' })
+      if (status === 204 || status === 412) designated = true
+      return status === 204 ? new Response(null, { status })
+        : Response.json({ code: status === 409 ? 'POS_CONFLICT' : 'PRECONDITION_FAILED' }, { status })
+    }
+    if (url === path) {
+      reads++
+      return Response.json(current, { headers: { ETag: tag } })
+    }
+    throw new Error('Unexpected request')
+  })
+  vi.mocked(identity.reconcilePosCredential).mockResolvedValue(undefined)
+  vi.stubGlobal('fetch', fetch)
+  show()
+  const detail = await screen.findByRole('button', { name: 'Ver detalle de Frente' })
+  await waitFor(() => expect(detail).toHaveProperty('disabled', false))
+  fireEvent.click(detail)
+  const grant = await screen.findByRole('button', { name: 'Otorgar designación offline' })
+  await waitFor(() => expect(grant).toHaveProperty('disabled', false))
+  fireEvent.click(grant)
+  await waitFor(() => expect(reads).toBe(2))
+  await waitFor(() => expect(listings).toBe(2))
+  await waitFor(() => expect(screen.getByRole('status').textContent).toContain(
+    status === 204 ? 'otorgada' : 'estado actualizado'))
+  expect(requests).toBe(1)
+  expect(identity.signPosChallenge).not.toHaveBeenCalled()
+  expect(screen.getByRole('button', { name: designated ? 'Retirar designación offline' : 'Otorgar designación offline' })).toBeTruthy()
+})
+
+test('responsable ve la designación sin controles de ADMIN', async () => {
+  const current = { ...terminal, state: 'AUTHORIZED', cashRegisterId: register.id, offlineDesignated: true }
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === `${scope}/operational-access`) return Response.json({ effectiveRole: 'RESPONSABLE_SUCURSAL' })
+    if (url === collection) return page([current])
+    if (url === path) return Response.json(current, { headers: { ETag: tag } })
+    throw new Error('Unexpected request')
+  }))
+  show()
+  const detail = await screen.findByRole('button', { name: 'Ver detalle de Frente' })
+  await waitFor(() => expect(detail).toHaveProperty('disabled', false))
+  fireEvent.click(detail)
+  await screen.findByText('Designación offline vigente', { exact: true })
+  expect(screen.queryByRole('button', { name: 'Retirar designación offline' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Otorgar designación offline' })).toBeNull()
 })
