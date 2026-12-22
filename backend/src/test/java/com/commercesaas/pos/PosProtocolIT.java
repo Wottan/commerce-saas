@@ -629,6 +629,388 @@ class PosProtocolIT {
                 404, "NOT_FOUND");
     }
 
+
+    @Test
+    void offlineDesignationRequiresAdminAndStrongTagAndAuditsOnlyEffectiveChanges() throws Exception {
+        Scope admin = scope();
+        Scope manager = asMember(admin, "RESPONSABLE_SUCURSAL");
+        Scope operator = asMember(admin, "OPERADOR_CAJA");
+        Scope foreign = scope();
+        KeyPair firstKey = keys();
+        KeyPair secondKey = keys();
+        String first = enroll(admin, firstKey);
+        String second = enroll(admin, secondKey);
+        String pending = enroll(admin, keys());
+        assertFalse(detail(admin, first).required("offlineDesignated").asBoolean());
+        offline(admin, pending, "OFFLINE_WITHDRAW", tag(admin, pending), 204);
+        offline(admin, pending, "OFFLINE_GRANT", tag(admin, pending), 409);
+        authorize(admin, first, authorizeChallenge(admin, first), firstKey);
+        authorize(admin, second, authorizeChallenge(admin, second), secondKey);
+        String before = tag(admin, first);
+        offline(manager, first, "OFFLINE_GRANT", tag(manager, first), 403);
+        offline(operator, first, "OFFLINE_GRANT", before, 403);
+        offline(foreign, first, "OFFLINE_GRANT", before, 404);
+        offline(admin, first, "OFFLINE_GRANT", null, 428);
+        offline(admin, first, "OFFLINE_GRANT", "invalid", 400);
+        expect(admin, patch(admin.terminal(first)).header("If-Match", before)
+                .contentType("application/json").content("{\"action\":\"OFFLINE_GRANT\",\"proof\":null}"),
+                400, "BAD_REQUEST");
+        JsonNode oldCheck = issue(admin, command("CHECK").put("terminalId", first), null);
+        offline(admin, first, "OFFLINE_GRANT", before, 204);
+        assertTrue(detail(manager, first).required("offlineDesignated").asBoolean());
+        String current = tag(admin, first);
+        assertNotEquals(before, current);
+        offline(admin, first, "OFFLINE_GRANT", before, 412);
+        offline(admin, first, "OFFLINE_GRANT", current, 204);
+        assertEquals(current, tag(admin, first));
+        offline(admin, second, "OFFLINE_GRANT", tag(admin, second), 409);
+        offline(admin, pending, "OFFLINE_WITHDRAW", tag(admin, pending), 409);
+        check(admin, first, oldCheck, firstKey, 404);
+        check(admin, first, issue(admin, command("CHECK").put("terminalId", first), null), firstKey, 204);
+        JsonNode operatorItems = parse(request(operator, get(admin.base() + "/pos-terminals"), 200)
+                .getResponse().getContentAsString()).required("items");
+        for (JsonNode item : operatorItems) {
+            assertEquals(3, item.size());
+            assertFalse(item.has("offlineDesignated"));
+        }
+        offline(admin, first, "OFFLINE_WITHDRAW", current, 204);
+        String withdrawn = tag(admin, first);
+        assertFalse(detail(admin, first).required("offlineDesignated").asBoolean());
+        offline(admin, first, "OFFLINE_WITHDRAW", withdrawn, 204);
+        assertEquals(withdrawn, tag(admin, first));
+        assertEquals(4, inspector.queryForObject(
+                "SELECT count(*) FROM commerce.pos_audit_event WHERE terminal_id = ?::uuid", Integer.class, first));
+        JsonNode events = parse(request(admin, get(admin.base() + "/pos-terminal-audit"), 200)
+                .getResponse().getContentAsString()).required("items");
+        int matching = 0;
+        for (JsonNode event : events) {
+            if (!first.equals(event.required("terminalId").asText())) continue;
+            switch (event.required("action").asText()) {
+                case "ENROLLED" -> {
+                    assertTrue(event.required("previousOfflineDesignated").isNull());
+                    assertFalse(event.required("newOfflineDesignated").asBoolean());
+                }
+                case "OFFLINE_GRANTED" -> {
+                    assertFalse(event.required("previousOfflineDesignated").asBoolean());
+                    assertTrue(event.required("newOfflineDesignated").asBoolean());
+                    matching++;
+                }
+                case "OFFLINE_WITHDRAWN" -> {
+                    assertTrue(event.required("previousOfflineDesignated").asBoolean());
+                    assertFalse(event.required("newOfflineDesignated").asBoolean());
+                    matching++;
+                }
+            }
+        }
+        assertEquals(2, matching);
+        offline(admin, second, "OFFLINE_GRANT", tag(admin, second), 204);
+        request(admin, patch(admin.terminal(second)).header("If-Match", tag(admin, second))
+                .contentType("application/json").content(object().put("action", "REVOKE").put("reason", "OTHER").toString()), 204);
+        String revoked = tag(admin, second);
+        offline(admin, second, "OFFLINE_WITHDRAW", revoked, 204);
+        assertEquals(revoked, tag(admin, second));
+        assertFalse(detail(admin, second).required("offlineDesignated").asBoolean());
+        assertTrue(inspector.queryForObject("""
+                SELECT previous_offline_designated AND NOT new_offline_designated
+                FROM commerce.pos_audit_event WHERE terminal_id = ?::uuid AND action = 'REVOKED'
+                """, Boolean.class, second));
+    }
+
+    @Test
+    void offlineRotationAndAuditRollbackKeepRevisionAndOnlineGuard() throws Exception {
+        Scope admin = scope();
+        Scope manager = asMember(admin, "RESPONSABLE_SUCURSAL");
+        KeyPair old = keys();
+        String terminal = enroll(admin, old);
+        authorize(admin, terminal, authorizeChallenge(admin, terminal), old);
+        String initial = tag(admin, terminal);
+        UUID secondRegister = runtimeTx.execute(status -> {
+            runtime.queryForList("SELECT set_config('commerce.actor_id', ?, true)", admin.actor().toString());
+            runtime.queryForList("SELECT set_config('commerce.tenant_id', ?, true)", admin.tenant().toString());
+            runtime.queryForList("SELECT set_config('commerce.store_id', ?, true)", admin.store().toString());
+            return UUID.fromString(parse(runtime.queryForObject("""
+                    SELECT body FROM commerce.create_cash_register(?, ?, 'POS2', 'Caja 2', NULL)
+                    """, String.class, admin.tenant(), admin.store())).required("id").asText());
+        });
+        inspector.execute("""
+                CREATE FUNCTION commerce.pos_offline_test_audit_failure() RETURNS trigger
+                LANGUAGE plpgsql AS $body$
+                BEGIN
+                    IF NEW.action = 'OFFLINE_GRANTED' THEN
+                        RAISE EXCEPTION 'synthetic audit failure' USING ERRCODE = 'P9000';
+                    END IF;
+                    RETURN NEW;
+                END
+                $body$
+                """);
+        inspector.execute("""
+                CREATE TRIGGER pos_offline_test_fail_audit BEFORE INSERT ON commerce.pos_audit_event
+                FOR EACH ROW EXECUTE FUNCTION commerce.pos_offline_test_audit_failure()
+                """);
+        try {
+            offline(admin, terminal, "OFFLINE_GRANT", initial, 503);
+            assertEquals(initial, tag(admin, terminal));
+            assertFalse(detail(admin, terminal).required("offlineDesignated").asBoolean());
+        } finally {
+            inspector.execute("DROP TRIGGER pos_offline_test_fail_audit ON commerce.pos_audit_event");
+            inspector.execute("DROP FUNCTION commerce.pos_offline_test_audit_failure()");
+        }
+        offline(admin, terminal, "OFFLINE_GRANT", initial, 204);
+        String granted = tag(admin, terminal);
+        ObjectNode relink = command("AUTHORIZE").put("terminalId", terminal).put("cashRegisterId", secondRegister.toString());
+        String challengePath = admin.base() + "/pos-terminal-challenges";
+        expect(admin, post(challengePath).contentType("application/json").content(relink.toString())
+                .header("If-Match", initial), 412, "PRECONDITION_FAILED");
+        expect(admin, post(challengePath).contentType("application/json").content(relink.toString())
+                .header("If-Match", granted), 409, "POS_CONFLICT");
+        authorize(admin, terminal, authorizeChallenge(admin, terminal), old);
+        assertEquals(granted, tag(admin, terminal));
+        KeyPair replacement = keys();
+        JsonNode rotation = issue(admin, command("ROTATE").put("terminalId", terminal)
+                .put("candidatePublicKey", publicKey(replacement)), granted);
+        ObjectNode body = object().put("action", "ROTATE").put("candidateSignature", signature(rotation, replacement));
+        body.set("proof", proof(rotation, old));
+        request(admin, patch(admin.terminal(terminal)).header("If-Match", granted)
+                .contentType("application/json").content(body.toString()), 204);
+        assertTrue(detail(admin, terminal).required("offlineDesignated").asBoolean());
+        assertTrue(inspector.queryForObject("""
+                SELECT previous_offline_designated AND new_offline_designated FROM commerce.pos_audit_event
+                WHERE terminal_id = ?::uuid AND action = 'ROTATED'
+                """, Boolean.class, terminal));
+        check(admin, terminal, issue(admin, command("CHECK").put("terminalId", terminal), null), replacement, 204);
+        request(manager, patch(manager.terminal(terminal)).header("If-Match", tag(manager, terminal))
+                .contentType("application/json").content(object().put("action", "REVOKE").put("reason", "OTHER").toString()), 204);
+        assertFalse(detail(admin, terminal).required("offlineDesignated").asBoolean());
+        String another = enroll(admin, keys());
+        assertFalse(detail(admin, another).required("offlineDesignated").asBoolean());
+    }
+
+    @Test
+    void offlineSameTargetAndWithdrawalSerializeWithWaitingRequests() throws Exception {
+        Scope admin = scope();
+        KeyPair key = keys();
+        String first = enroll(admin, key);
+        authorize(admin, first, authorizeChallenge(admin, first), key);
+        KeyPair other = keys();
+        String second = enroll(admin, other);
+        authorize(admin, second, authorizeChallenge(admin, second), other);
+        String initial = tag(admin, first);
+        confirmThenWait(
+                () -> offline(admin, first, "OFFLINE_GRANT", initial, 204),
+                () -> offline(admin, first, "OFFLINE_GRANT", initial, 412), true);
+        assertOfflineState(first, "AUTHORIZED", true, 3);
+        String firstCurrent = tag(admin, first);
+        String secondCurrent = tag(admin, second);
+        offline(admin, second, "OFFLINE_GRANT", secondCurrent, 409);
+        confirmThenWait(
+                () -> offline(admin, first, "OFFLINE_WITHDRAW", firstCurrent, 204),
+                () -> offline(admin, second, "OFFLINE_GRANT", secondCurrent, 204), false);
+        assertOfflineState(first, "AUTHORIZED", false, 4);
+        assertOfflineState(second, "AUTHORIZED", true, 3);
+        offline(admin, first, "OFFLINE_GRANT", firstCurrent, 412);
+        offline(admin, first, "OFFLINE_GRANT", tag(admin, first), 409);
+        String pending = enroll(admin, keys());
+        request(admin, patch(admin.terminal(pending)).header("If-Match", tag(admin, pending))
+                .contentType("application/json").content(object().put("action", "REVOKE").put("reason", "OTHER").toString()), 204);
+        offline(admin, pending, "OFFLINE_WITHDRAW", tag(admin, pending), 409);
+        assertOfflineState(pending, "REVOKED", false, 2);
+    }
+
+    @Test
+    void offlineGrantAndRevokeSerializeInBothConfirmationOrders() throws Exception {
+        for (boolean grantFirst : new boolean[] {true, false}) {
+            Scope admin = scope();
+            KeyPair key = keys();
+            String terminal = enroll(admin, key);
+            authorize(admin, terminal, authorizeChallenge(admin, terminal), key);
+            String initial = tag(admin, terminal);
+            var revoke = object().put("action", "REVOKE").put("reason", "OTHER");
+            if (grantFirst) {
+                confirmThenWait(
+                        () -> offline(admin, terminal, "OFFLINE_GRANT", initial, 204),
+                        () -> expect(admin, patch(admin.terminal(terminal)).header("If-Match", initial)
+                                .contentType("application/json").content(revoke.toString()), 412, "PRECONDITION_FAILED"), true);
+                assertOfflineState(terminal, "AUTHORIZED", true, 3);
+                request(admin, patch(admin.terminal(terminal)).header("If-Match", tag(admin, terminal))
+                        .contentType("application/json").content(revoke.toString()), 204);
+                assertOfflineState(terminal, "REVOKED", false, 4);
+            } else {
+                confirmThenWait(
+                        () -> request(admin, patch(admin.terminal(terminal)).header("If-Match", initial)
+                                .contentType("application/json").content(revoke.toString()), 204),
+                        () -> offline(admin, terminal, "OFFLINE_GRANT", initial, 412), true);
+                offline(admin, terminal, "OFFLINE_GRANT", tag(admin, terminal), 409);
+                assertOfflineState(terminal, "REVOKED", false, 3);
+            }
+        }
+    }
+
+    @Test
+    void offlineGrantAndRelinkSerializeInBothConfirmationOrders() throws Exception {
+        for (boolean grantFirst : new boolean[] {true, false}) {
+            Scope admin = scope();
+            KeyPair key = keys();
+            String terminal = enroll(admin, key);
+            authorize(admin, terminal, authorizeChallenge(admin, terminal), key);
+            UUID destination = runtimeTx.execute(status -> {
+                runtime.queryForList("SELECT set_config('commerce.actor_id', ?, true)", admin.actor().toString());
+                runtime.queryForList("SELECT set_config('commerce.tenant_id', ?, true)", admin.tenant().toString());
+                runtime.queryForList("SELECT set_config('commerce.store_id', ?, true)", admin.store().toString());
+                return UUID.fromString(parse(runtime.queryForObject("""
+                        SELECT body FROM commerce.create_cash_register(?, ?, 'RACE2', 'Caja 2', NULL)
+                        """, String.class, admin.tenant(), admin.store())).required("id").asText());
+            });
+            String initial = tag(admin, terminal);
+            JsonNode challenge = issue(admin, command("AUTHORIZE").put("terminalId", terminal)
+                    .put("cashRegisterId", destination.toString()), initial);
+            ObjectNode relink = object().put("action", "AUTHORIZE").put("cashRegisterId", destination.toString());
+            relink.set("proof", proof(challenge, key));
+            if (grantFirst) {
+                confirmThenWait(
+                        () -> offline(admin, terminal, "OFFLINE_GRANT", initial, 204),
+                        () -> expect(admin, patch(admin.terminal(terminal)).header("If-Match", initial)
+                                .contentType("application/json").content(relink.toString()), 412, "PRECONDITION_FAILED"), true);
+                expect(admin, patch(admin.terminal(terminal)).header("If-Match", tag(admin, terminal))
+                        .contentType("application/json").content(relink.toString()), 409, "POS_PROOF_INVALID");
+                assertNull(inspector.queryForObject("SELECT consumed_at FROM commerce.pos_challenge WHERE id = ?::uuid",
+                        java.sql.Timestamp.class, challenge.required("challengeId").asText()));
+                assertEquals(admin.register().toString(), detail(admin, terminal).required("cashRegisterId").asText());
+                assertOfflineState(terminal, "AUTHORIZED", true, 3);
+            } else {
+                confirmThenWait(
+                        () -> request(admin, patch(admin.terminal(terminal)).header("If-Match", initial)
+                                .contentType("application/json").content(relink.toString()), 204),
+                        () -> offline(admin, terminal, "OFFLINE_GRANT", initial, 412), true);
+                assertEquals(destination.toString(), detail(admin, terminal).required("cashRegisterId").asText());
+                assertOfflineState(terminal, "AUTHORIZED", false, 3);
+                offline(admin, terminal, "OFFLINE_GRANT", tag(admin, terminal), 204);
+                assertOfflineState(terminal, "AUTHORIZED", true, 4);
+            }
+        }
+    }
+
+    @Test
+    void offlineGrantAndRotationSerializeInBothConfirmationOrders() throws Exception {
+        for (boolean grantFirst : new boolean[] {true, false}) {
+            Scope admin = scope();
+            KeyPair key = keys();
+            String terminal = enroll(admin, key);
+            authorize(admin, terminal, authorizeChallenge(admin, terminal), key);
+            String initial = tag(admin, terminal);
+            KeyPair replacement = keys();
+            JsonNode challenge = issue(admin, command("ROTATE").put("terminalId", terminal)
+                    .put("candidatePublicKey", publicKey(replacement)), initial);
+            ObjectNode rotation = object().put("action", "ROTATE").put("candidateSignature", signature(challenge, replacement));
+            rotation.set("proof", proof(challenge, key));
+            if (grantFirst) {
+                confirmThenWait(
+                        () -> offline(admin, terminal, "OFFLINE_GRANT", initial, 204),
+                        () -> expect(admin, patch(admin.terminal(terminal)).header("If-Match", initial)
+                                .contentType("application/json").content(rotation.toString()), 412, "PRECONDITION_FAILED"), true);
+                expect(admin, patch(admin.terminal(terminal)).header("If-Match", tag(admin, terminal))
+                        .contentType("application/json").content(rotation.toString()), 409, "POS_PROOF_INVALID");
+                JsonNode fresh = issue(admin, command("ROTATE").put("terminalId", terminal)
+                        .put("candidatePublicKey", publicKey(replacement)), tag(admin, terminal));
+                ObjectNode freshRotation = object().put("action", "ROTATE").put("candidateSignature", signature(fresh, replacement));
+                freshRotation.set("proof", proof(fresh, key));
+                request(admin, patch(admin.terminal(terminal)).header("If-Match", tag(admin, terminal))
+                        .contentType("application/json").content(freshRotation.toString()), 204);
+                assertOfflineState(terminal, "AUTHORIZED", true, 4);
+            } else {
+                confirmThenWait(
+                        () -> request(admin, patch(admin.terminal(terminal)).header("If-Match", initial)
+                                .contentType("application/json").content(rotation.toString()), 204),
+                        () -> offline(admin, terminal, "OFFLINE_GRANT", initial, 412), true);
+                assertOfflineState(terminal, "AUTHORIZED", false, 3);
+                offline(admin, terminal, "OFFLINE_GRANT", tag(admin, terminal), 204);
+                assertOfflineState(terminal, "AUTHORIZED", true, 4);
+            }
+            check(admin, terminal, issue(admin, command("CHECK").put("terminalId", terminal), null), replacement, 204);
+        }
+    }
+
+    @Test
+    void offlineAdminRecoveryInvalidatesOldTag() throws Exception {
+        Scope admin = scope();
+        Scope another = asMember(admin, null);
+        changeFixtureMembership(admin, another.actor(), "ADMIN");
+        KeyPair key = keys();
+        String terminal = enroll(admin, key);
+        authorize(admin, terminal, authorizeChallenge(admin, terminal), key);
+        String initial = tag(admin, terminal);
+        changeFixtureMembership(another, admin.actor(), "MEMBER");
+        offline(admin, terminal, "OFFLINE_GRANT", initial, 404);
+        assertOfflineState(terminal, "AUTHORIZED", false, 2);
+        changeFixtureMembership(another, admin.actor(), "ADMIN");
+        offline(admin, terminal, "OFFLINE_GRANT", initial, 412);
+        assertOfflineState(terminal, "AUTHORIZED", false, 2);
+        offline(admin, terminal, "OFFLINE_GRANT", tag(admin, terminal), 204);
+        assertOfflineState(terminal, "AUTHORIZED", true, 3);
+    }
+
+    private static void changeFixtureMembership(Scope admin, UUID target, String role) {
+        runtimeTx.executeWithoutResult(status -> {
+            runtime.queryForList("SELECT set_config('commerce.actor_id', ?, true)", admin.actor().toString());
+            runtime.queryForList("SELECT set_config('commerce.tenant_id', ?, true)", admin.tenant().toString());
+            runtime.queryForList("SELECT commerce.assign_membership(?, ?, ?)", admin.tenant(), target, role);
+        });
+    }
+
+    private static void assertOfflineState(String terminal, String state, boolean designated, int revision) {
+        var row = inspector.queryForMap("""
+                SELECT state, offline_designated, revision, (SELECT count(*) FROM commerce.pos_audit_event a
+                    WHERE a.terminal_id = t.id) AS events FROM commerce.pos_terminal t WHERE id = ?::uuid
+                """, terminal);
+        assertEquals(state, row.get("state"));
+        assertEquals(designated, row.get("offline_designated"));
+        assertEquals((long) revision, ((Number) row.get("revision")).longValue());
+        assertEquals((long) revision, ((Number) row.get("events")).longValue());
+    }
+
+    @FunctionalInterface
+    private interface OfflineRaceRequest {
+        void execute() throws Exception;
+    }
+
+    // Hold the first HTTP transaction through commit until PostgreSQL proves that
+    // the second is waiting on it. The second has an independent JDBC connection.
+    private static void confirmThenWait(OfflineRaceRequest first, OfflineRaceRequest second,
+                                        boolean rejectedSecond) throws Exception {
+        var pending = runtimeTx.execute(status -> {
+            int holder = runtime.queryForObject("SELECT pg_backend_pid()", Integer.class);
+            try {
+                first.execute();
+                var waiter = new CompletableFuture<Integer>();
+                var concurrent = CompletableFuture.runAsync(() -> runtimeTx.executeWithoutResult(waiting -> {
+                    waiter.complete(runtime.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                    try {
+                        second.execute();
+                        if (rejectedSecond) waiting.setRollbackOnly();
+                    } catch (Exception failure) {
+                        throw new IllegalStateException(failure);
+                    }
+                }));
+                waitForBlock(waiter.get(8, TimeUnit.SECONDS), holder);
+                return concurrent;
+            } catch (Exception failure) {
+                throw new IllegalStateException(failure);
+            }
+        });
+        assertNotNull(pending);
+        pending.get(10, TimeUnit.SECONDS);
+    }
+
+    private static void offline(Scope scope, String terminal, String action, String etag, int expected) throws Exception {
+        var req = patch(scope.terminal(terminal)).contentType("application/json")
+                .content(object().put("action", action).toString());
+        if (etag != null) req.header("If-Match", etag);
+        var response = request(scope, req, expected).getResponse();
+        if (expected == 204) {
+            assertEquals("", response.getContentAsString());
+            assertEquals("no-store", response.getHeader("Cache-Control"));
+        }
+    }
+
     private static Scope asMember(Scope admin, String assignment) {
         UUID actor = inspector.queryForObject(
                 "SELECT commerce.provision_global_user(?, ?)",

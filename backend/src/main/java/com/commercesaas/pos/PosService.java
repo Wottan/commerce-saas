@@ -184,6 +184,16 @@ class PosService {
     void change(Scope scope, String terminal, HttpServletRequest request, String ifMatch) {
         access(scope, "MANAGE", terminal);
         var body = PosInput.body(request);
+        String discriminator = body.path("action").asText();
+        if ("OFFLINE_GRANT".equals(discriminator) || "OFFLINE_WITHDRAW".equals(discriminator)) {
+            access(scope, "ADMIN", null);
+            PosInput.fields(body, "action");
+            var input = target(terminal).put("action", discriminator);
+            var prepared = call(scope, "PREPARE", input);
+            PosInput.editTag(ifMatch, tag(scope, prepared, PosCrypto.canonical(prepared.required("terminal"))));
+            call(scope, "APPLY", input);
+            return;
+        }
         var snapshot = readDetail(scope, terminal);
         PosInput.editTag(ifMatch, tag(scope, snapshot, PosCrypto.canonical(snapshot.required("terminal"))));
         String action = PosInput.required(body, "action");
